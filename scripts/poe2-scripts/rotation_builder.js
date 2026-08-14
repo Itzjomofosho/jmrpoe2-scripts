@@ -305,8 +305,12 @@ function findNearestDeadEntity(maxDistance = 300) {
   const player = poe2.getLocalPlayer();
   if (!player || player.gridX === undefined) return null;
   
-  // Use lightweight + monstersOnly since we only care about monster corpses
-  const entities = poe2.getEntities({ maxDistance: maxDistance, monstersOnly: true, lightweight: true });
+  // NEVER monstersOnly here: the C++ binding documents it as "typeFilter=Monster + aliveOnly + hostile", so it
+  // FORCES aliveOnly -- every row returns isAlive===true and the isAlive!==false test below then rejects all of
+  // them, so this can never return a corpse (corpse skills like Unearth simply never fired). Live 2026-08-15,
+  // same frame: monstersOnly -> 0 corpses, type:'Monster' -> 14 (nearest 13u, targetable).
+  // lightweight is fine: isAlive IS populated under it (verified 33/33 live).
+  const entities = poe2.getEntities({ maxDistance: maxDistance, type: 'Monster', lightweight: true });
   let nearest = null;
   let nearestDist = Infinity;
   
@@ -419,8 +423,12 @@ function findDeadEntityNearestToCursor(maxDistance = 500) {
   if (!player || player.worldX === undefined) return null;
   
   const mousePos = ImGui.getMousePos();
-  // Use lightweight + monstersOnly since we only care about monster corpses
-  const entities = poe2.getEntities({ maxDistance: maxDistance, monstersOnly: true, lightweight: true });
+  // NEVER monstersOnly here: the C++ binding documents it as "typeFilter=Monster + aliveOnly + hostile", so it
+  // FORCES aliveOnly -- every row returns isAlive===true and the isAlive!==false test below then rejects all of
+  // them, so this can never return a corpse (corpse skills like Unearth simply never fired). Live 2026-08-15,
+  // same frame: monstersOnly -> 0 corpses, type:'Monster' -> 14 (nearest 13u, targetable).
+  // lightweight is fine: isAlive IS populated under it (verified 33/33 live).
+  const entities = poe2.getEntities({ maxDistance: maxDistance, type: 'Monster', lightweight: true });
   
   let nearest = null;
   let nearestScreenDist = Infinity;
