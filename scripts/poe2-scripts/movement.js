@@ -227,14 +227,26 @@ export function sendBotMoveTo(dx, dy) {
   if (mag > 500) { mx = Math.round(mx / mag * 500); my = Math.round(my / mag * 500); }
   mx |= 0; my |= 0;
   const ok = poe2.sendPacket(new Uint8Array([
-    0x01, 0xA3, 0x01, 0x20, 0x00, 0x29, 0x09, 0x04, 0x00, 0xFF, 0x00,
+    // 0.5.5: byte[8]=0x01 (was 0x00). LIVE-PROVEN over the bridge -- this exact packet moved the
+    // character: 01 A5 01 20 00 29 09 04 01 FF 00 [dx BE][dy BE]. Move skill bytes 20 00 29 09
+    // are confirmed from getLocalPlayer().activeSkills ({name:'Move', packetBytes:[32,0,41,9]}).
+    0x01, 0xA5, 0x01, 0x20, 0x00, 0x29, 0x09, 0x04, 0x01, 0xFF, 0x00,
     (mx >> 24) & 0xFF, (mx >> 16) & 0xFF, (mx >> 8) & 0xFF, mx & 0xFF,
     (my >> 24) & 0xFF, (my >> 16) & 0xFF, (my >> 8) & 0xFF, my & 0xFF,
   ]));
   // RELEASE/COMMIT: the 01AB (8B, constant) that FOLLOWED each captured click. Without it the move never settles --
   // the player walks toward the point but won't commit/stop -> overshoots + yoyos over items + "no progress" on far
   // targets (the pickit break). This is the move's "mouse-up" = finish the path + stop on arrival.
-  try { poe2.sendPacket(new Uint8Array([0x01, 0xAB, 0x01, 0x20, 0x00, 0x29, 0x09, 0x00])); } catch (e) {}
+  // 0.5.5: 0x01AB -> 0x01AD. *** INFERRED, NOT CAPTURED *** -- the 0x01xx family shifted +2
+  // (0x01A3->0x01A5 and 0x01AA->0x01AC are both CAPTURED). Confirm with one ground-click
+  // capture; if the character walks but never settles/stops, this is the byte to check.
+  // *** DISABLED 2026-09-05: opcode UNKNOWN on 0.5.5 and this is a SUSPECTED DC SOURCE. ***
+  // Was 0x01AB (pre-0.5.5). I changed it to 0x01AD by INFERENCE from the +2 family shift and did
+  // NOT capture it; auto-opener then DC'd on approach to a chest. Not sending it is safe -- the
+  // move still works, you only lose the arrival commit (possible overshoot/yoyo on far targets).
+  // TO RE-ENABLE: capture one manual ground-click, read the opcode that FOLLOWS the 01A5 move,
+  // and restore it here. Do not guess this again.
+  // try { poe2.sendPacket(new Uint8Array([0x01, 0xAD, 0x01, 0x20, 0x00, 0x29, 0x09, 0x00])); } catch (e) {}
   return ok;
 }
 

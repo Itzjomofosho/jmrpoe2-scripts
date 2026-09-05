@@ -6201,7 +6201,7 @@ function exp2Craft(remnant, action) {
 }
 function exp2Open(remnant) {
   try { interactWithEntity(remnant); } catch (_) {}                       // 01A3 ... press (opens panel)
-  try { poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01])); } catch (_) {} // 01AA release
+  try { poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); } catch (_) {} // 01AA release
 }
 // Stationary = rounded grid pos unchanged for VERISIUM_SETTLE_MS across CONTIGUOUS samples. A call gap >500ms means
 // another system owned the frames (dodge/opener steal, phase change) -> start fresh; never credit unobserved time.
@@ -8221,7 +8221,7 @@ function runHiveDefense(player, now) {
   if (now - hiveDefStart > 20000 && now - hiveHealAt > 5000) {
     try { for (const h of (poe2.getEntities({ nameContains: 'AilithHeal', lightweight: true }) || [])) {
       if (!/AilithHeal/i.test(h.name || '')) continue;
-      interactWithEntity(h); poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01])); hiveHealAt = now;
+      interactWithEntity(h); poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); hiveHealAt = now;
       log(`[Hive] Heal Ailith (interact HealDaemon id=${h.id})`); break;
     } } catch (_) {}
   }
@@ -8297,7 +8297,7 @@ function hiveArrivalDwell(player, e, chosenKey, dP, step, now, label) {
     if (dS > 14) { MI.direct(MOV.hive, player.gridX, player.gridY, stab.gridX, stab.gridY); statusMessage = `Breach Hive: to Stabiliser ${Math.round(dS)}u`; return 'dwell'; }
     if (hiveSummonCount < 5 && now - hiveSummonAt >= 1000) {
       hiveSummonAt = now; hiveSummonCount++;
-      try { interactWithEntity(stab); poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01])); } catch (_) {}
+      try { interactWithEntity(stab); poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); } catch (_) {}
       log(`[Hive] Summon Ailith (interact Stabiliser id=${stab.id}, attempt ${hiveSummonCount}/5)`);
     }
     // Fire the summon while KITING around the Stabiliser (stays in interact range, never a stationary target in the swarm).
@@ -16395,7 +16395,7 @@ function interactWithEntity(target) {
   // The FF 08 flag requires the grid coords to follow -- omitting them (old code) DC'd on portal-take.
   const id = (((typeof target === 'object' && target) ? target.id : target) >>> 0);
   const be4 = v => [(v >>> 24) & 0xFF, (v >>> 16) & 0xFF, (v >>> 8) & 0xFF, v & 0xFF];
-  const bytes = [0x01, 0xA3, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08, ...be4(id)];
+  const bytes = [0x01, 0xA5, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08, ...be4(id)];
   if (typeof target === 'object' && target && Number.isFinite(target.gridX) && Number.isFinite(target.gridY)) {
     bytes.push(...be4(Math.floor(target.gridX)), ...be4(Math.floor(target.gridY)));
   }
@@ -17834,7 +17834,7 @@ function openMapDevice() {
   const md = (poe2.getTileEntities({ nameContains: 'MapDevice' }) || [])[0];
   if (!md) { log('[Atlas] openMapDevice: device not found'); return false; }
   interactWithEntity(md);                               // 01 A3 ... press
-  poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01]));  // 01 AA 01 release
+  poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));  // 01 AA 01 release
   log('[Atlas] openMapDevice -> press+release device id=' + md.id);
   return true;
 }
@@ -19082,7 +19082,7 @@ function processHideoutFlow(now) {
         log('[Hideout] WARNING: Map Device entity ID is 0 - interaction may fail');
       }
       interactWithEntity(mapDevice);                        // 01 A3 press
-      poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01]));  // 01 AA 01 release -- BOTH are required;
+      poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));  // 01 AA 01 release -- BOTH are required;
       // press alone just toggles/flashes the device without opening the atlas (matches openMapDevice()).
       hideoutMapDeviceInteractAt = now;
       hideoutLastActionTime = now;
@@ -19351,7 +19351,7 @@ function processHideoutFlow(now) {
           const md = findMapDeviceEntity();
           if (md) {
             interactWithEntity(md);                               // 01 A3 press
-            poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01]));  // 01 AA 01 release
+            poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));  // 01 AA 01 release
           }
           hideoutLastActionTime = now;
           setState(STATE.HIDEOUT_WAIT_PORTAL);
@@ -23759,7 +23759,7 @@ function processMapper() {
             if (now - precursorBeaconInteractAt >= 1400) {
               precursorBeaconInteractAt = now;
               interactWithEntity(beacon);                                       // 01A3 interact (press)
-              try { poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01])); } catch (_) {}  // 01AA release
+              try { poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); } catch (_) {}  // 01AA release
               log(`[Precursor] activated Tower Beacon id=${beacon.id}`);
               precursorBeaconActivatedThisMap = true;
             }

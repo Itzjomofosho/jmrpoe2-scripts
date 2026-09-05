@@ -478,7 +478,7 @@ function getSkillPacketByName(skillName) {
  */
 function buildTargetPacket(packetBytes, targetId, gridX, gridY) {
   const bytes = [
-    0x01, 0xA3, 0x01,           // Opcode + header
+    0x01, 0xA5, 0x01,           // Opcode + header
     packetBytes[0],             // Marker (0x85, etc.)
     packetBytes[1],             // Slot
     packetBytes[2],             // TypeID high
@@ -506,7 +506,7 @@ function buildTargetPacket(packetBytes, targetId, gridX, gridY) {
  */
 function buildSelfPacket(packetBytes) {
   return new Uint8Array([
-    0x01, 0xA3, 0x01,
+    0x01, 0xA5, 0x01,
     packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3],
     0x04, 0x00, 0xFF, 0x00      // Self-cast flags
   ]);
@@ -524,9 +524,13 @@ function buildDirectionalPacket(packetBytes, deltaX, deltaY) {
   const yBytes = int32ToBytesBE(Math.round(deltaY));
   
   return new Uint8Array([
-    0x01, 0xA3, 0x01,
+    0x01, 0xA5, 0x01,
     packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3],
-    0x04, 0x00, 0xFF, 0x00,
+    // 0.5.5: byte[8] is 0x01 for a DIRECTIONAL cast (was 0x00). Captured live from a manual
+    // WhirlingSlash press: 01 A5 01 85 00 00 40 04 01 FF 00 FF FF FF F0 00 00 00 0D
+    // (skill bytes 85 00 00 40, dx=-16, dy=+13). buildTargetPacket uses 04 00 FF 08 --
+    // byte[8] AND byte[10] both vary by cast form, so do NOT unify them.
+    0x04, 0x01, 0xFF, 0x00,
     ...xBytes,
     ...yBytes
   ]);
@@ -557,7 +561,7 @@ function sendChannelEnd() {
  */
 function sendStopAction() {
   // 050b subpatch: stop-action opcode is 0x01 0xAA 0x01 (was 0xA3 here = the cast opcode, wrong).
-  return poe2.sendPacket(new Uint8Array([0x01, 0xAA, 0x01]));
+  return poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));
 }
 
 /**

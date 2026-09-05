@@ -405,7 +405,7 @@ function appendGridBE(bytes, gridX, gridY) {
 
 function sendAttackBow(entityId) {
   return poe2.sendPacket(new Uint8Array([
-    0x01, 0xA3, 0x01, 0x85, 0x01, 0x00, 0x40, 0x04, 0x00, 0xFF, 0x00,
+    0x01, 0xA5, 0x01, 0x85, 0x01, 0x00, 0x40, 0x04, 0x00, 0xFF, 0x00,
     0x00, 0x00, 0x00, 0x01,
     (entityId >>> 24) & 0xFF,
     (entityId >>> 16) & 0xFF,
@@ -416,7 +416,7 @@ function sendAttackBow(entityId) {
 
 function sendAttackBasic(entityId) {
   return poe2.sendPacket(new Uint8Array([
-    0x01, 0xA3, 0x01, 0x85, 0x03, 0x00, 0x40, 0x04, 0x00, 0xFF, 0x00,
+    0x01, 0xA5, 0x01, 0x85, 0x03, 0x00, 0x40, 0x04, 0x00, 0xFF, 0x00,
     0x00, 0x00, 0x00, 0x03,
     (entityId >>> 24) & 0xFF,
     (entityId >>> 16) & 0xFF,
@@ -430,8 +430,11 @@ function sendMoveTo(entityId, gridX, gridY) {
   // after the entity ID. Captured: 01 A3 01 20 00 C2 66 04 .. FF 08 [id BE][gridX BE][gridY BE]
   // (id 0x3B=59, grid 0x605/0x25F = 1541/607, floored from 1541.5/607.5).
   const bytes = [
-    0x01, 0xA3, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04,
-    0x02, 0xFF, 0x08,
+    0x01, 0xA5, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04,
+    // 0.5.5 capture (manual click on a pot): byte[8] is 0x00, not 0x02 --
+    //   01 A5 01 20 00 C2 66 04 00 FF 08 [id BE][gridX BE][gridY BE]
+    // Matches pickit/opener/portal_taker, which were already 0x00.
+    0x00, 0xFF, 0x08,
     (entityId >>> 24) & 0xFF,
     (entityId >>> 16) & 0xFF,
     (entityId >>> 8) & 0xFF,
@@ -449,7 +452,7 @@ function sendMoveTo(entityId, gridX, gridY) {
 function sendStopAction() {
   // 050b subpatch: stop-action opcode is 0x01 0xAA 0x01 (was 0xAB here -> invalid -> disconnect
   // on every attack-key release; was 0x97 in 040f).
-  const packet = new Uint8Array([0x01, 0xAA, 0x01]);
+  const packet = new Uint8Array([0x01, 0xAC, 0x01]);
   return poe2.sendPacket(packet);
 }
 try { POE2Cache.stopAction = sendStopAction; } catch (e) {}   // bus fn: the dodge claim stops a mid-cast without duplicating the opcode

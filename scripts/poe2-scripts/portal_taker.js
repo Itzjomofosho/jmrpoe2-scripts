@@ -221,7 +221,7 @@ function takePortal(portalId, gridX, gridY) {
   // INTEGER grid (BE u32) appended. Matches the captured interact packet.
   const safeId = portalId >>> 0;
   const bytes = [
-    0x01, 0xA3, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08,
+    0x01, 0xA5, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08,
     (safeId >>> 24) & 0xFF, (safeId >>> 16) & 0xFF, (safeId >>> 8) & 0xFF, safeId & 0xFF
   ];
   if (gridX !== undefined && gridX !== null && gridY !== undefined && gridY !== null) {
