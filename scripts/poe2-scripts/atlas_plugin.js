@@ -808,8 +808,8 @@ function onDrawUI() {
         if (mapInfo.flavorText) ImGui.textWrapped(`"${esc(mapInfo.flavorText)}"`);
       }
 
-      // Traverse-packet prediction. Captured opcode is 0x00F7, format:
-      //   00 F7 01 [BE int32 a] [BE int32 b]
+      // Traverse-packet prediction. Opcode is 0x00F8, format:
+      //   00 F8 01 [BE int32 a] [BE int32 b]
       // where (a, b) = atlas grid coords at node+0x320 / node+0x324 (confirmed
       // by dump<->capture correlation: Backwash dump had +0x320=16,+0x324=20 and
       // an earlier traverse of a same-row node sent (2, 20)). The old +0x2C8 key
@@ -823,7 +823,7 @@ function onDrawUI() {
         ImGui.separator();
         ImGui.textColored([0.6, 1.0, 0.6, 1.0], "Traverse key (node+0x320/+0x324):");
         ImGui.text(`  a=${a}  b=${b}`);
-        ImGui.textColored([1.0, 1.0, 0.6, 1.0], `  Predicted packet: 00 F7 01 ${be(a)} ${be(b)}`);
+        ImGui.textColored([1.0, 1.0, 0.6, 1.0], `  Predicted packet: 00 F8 01 ${be(a)} ${be(b)}`);
       }
 
       // Check if off-screen
@@ -905,8 +905,8 @@ function onDrawUI() {
 
       if (ImGui.button("Traverse (send)")) {
         try {
-          // Build + send the real traverse packet (opcode 0x00F7), verified by
-          // dump<->capture correlation: payload = 00 F7 01 [BE a][BE b] where
+          // Build + send the real traverse packet (opcode 0x00F8), verified by
+          // dump<->capture correlation: payload = 00 F8 01 [BE a][BE b] where
           // (a,b) = atlas grid coords at node+0x320 / node+0x324. This is exactly
           // what the game's TRAVERSE button sends. REQUIRES a waystone in the map
           // device (the 0x01 byte), same precondition as a manual traverse.
@@ -914,7 +914,7 @@ function onDrawUI() {
           const a = poe2.readMemory(nb + 0x320, "int32") >>> 0;
           const b = poe2.readMemory(nb + 0x324, "int32") >>> 0;
           const pkt = new Uint8Array([
-            0x00, 0xF7, 0x01,
+            0x00, 0xF8, 0x01,
             (a>>>24)&0xFF, (a>>>16)&0xFF, (a>>>8)&0xFF, a&0xFF,
             (b>>>24)&0xFF, (b>>>16)&0xFF, (b>>>8)&0xFF, b&0xFF,
           ]);
@@ -930,7 +930,7 @@ function onDrawUI() {
         }
       }
       if (ImGui.isItemHovered()) {
-        ImGui.setTooltip("Sends the real 0xF7 traverse packet (00 F7 01 + BE(a) + BE(b)\nfrom node+0x320/+0x324). REQUIRES a waystone in the map device,\njust like clicking TRAVERSE manually. This actually travels.");
+        ImGui.setTooltip("Sends the real 0xF8 traverse packet (00 F8 01 + BE(a) + BE(b)\nfrom node+0x320/+0x324). REQUIRES a waystone in the map device,\njust like clicking TRAVERSE manually. This actually travels.");
       }
       ImGui.sameLine();
       if (ImGui.button("Probe Node")) {

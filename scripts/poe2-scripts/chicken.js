@@ -97,7 +97,7 @@ function exitToCharacterSelect() {
   const now = Date.now();
   if (now - lastExitTime < currentSettings.exitCooldown) return false;  // Still on cooldown
   
-  const packet = new Uint8Array([0x01, 0x58, 0x00]);
+  const packet = new Uint8Array([0x01, 0x73, 0x00]);
   const success = poe2.sendPacket(packet);
   console.log(`[Chicken] EMERGENCY EXIT at ${currentSettings.panicThreshold}% (success=${success})`);
   lastExitTime = now;

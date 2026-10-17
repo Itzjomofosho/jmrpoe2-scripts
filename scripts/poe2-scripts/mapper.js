@@ -612,7 +612,7 @@ const HIDEOUT_SUSPEND_REASON = {
 const ITEM_RARITY_NAMES = ['Normal', 'Magic', 'Rare', 'Unique'];
 // Traverse packet at 1920x1080: base coords (1201, 697) → screen (901, 470) → packet (-59, -70).
 // Calibrated from average of confirmed working packets: (-60,-70) and (-58,-69).
-const TRAVERSE_PACKET_WORKING = Object.freeze([0x00, 0xF7, 0x01, 0xFF, 0xFF, 0xFF, 0xC5, 0xFF, 0xFF, 0xFF, 0xBA]);
+const TRAVERSE_PACKET_WORKING = Object.freeze([0x00, 0xF8, 0x01, 0xFF, 0xFF, 0xFF, 0xC5, 0xFF, 0xFF, 0xFF, 0xBA]);
 const DEATH_HIDEOUT_RECHECK_DELAY_MS = 1000;
 const DEATH_HIDEOUT_TRIGGER_COOLDOWN_MS = 6000;
 const HIDEOUT_SKIP_OLD_PORTALS_AFTER_COMPLETE_MS = 45000;
@@ -5877,19 +5877,19 @@ function exp2RankCandidates(runeCount) {
   pool = pool.slice(0, 60);                                // bound the select-and-verify probes
   return pool;
 }
-function exp2Select(remnant, idx) {                       // 00 F9 01 + htonl(idx) + htonl(id), THEN 01 FD 00 00 commit
+function exp2Select(remnant, idx) {                       // 00 FA 01 + htonl(idx) + htonl(id), THEN 01 FF 00 00 commit
   const id = remnant.id >>> 0;
-  const pkt = new Uint8Array([0x00, 0xF9, 0x01,
+  const pkt = new Uint8Array([0x00, 0xFA, 0x01,
     (idx >>> 24) & 0xff, (idx >>> 16) & 0xff, (idx >>> 8) & 0xff, idx & 0xff,
     (id >>> 24) & 0xff, (id >>> 16) & 0xff, (id >>> 8) & 0xff, id & 0xff]);
   // LIVE-PROVEN 2026-06-27 (full capture of manual select recipes 2+4, then a WORKING bot replay -- Transmutation
-  // switched): the select is TWO back-to-back SENDs -- 00F9 (idx + remnant id) THEN a `01 FD 00 00` commit. The 01FD is
-  // REQUIRED; I'd wrongly removed it off an incomplete capture that showed only the 00F9. CRITICAL: `id` MUST be the
+  // switched): the select is TWO back-to-back SENDs -- 00FA (idx + remnant id) THEN a `01 FF 00 00` commit. The 01FF is
+  // REQUIRED; I'd wrongly removed it off an incomplete capture that showed only the 00FA. CRITICAL: `id` MUST be the
   // Expedition2Encounter entity id, NOT the RuneEncounterController next to it (reads ONE higher -> select misses).
   // Game RECVs 0300 to confirm. (00 00, NOT the 00 01 of the combination-change variant.)
   try {
     const ok = poe2.sendPacket(pkt);
-    poe2.sendPacket(new Uint8Array([0x01, 0xFD, 0x00, 0x00]));    // commit -- REQUIRED
+    poe2.sendPacket(new Uint8Array([0x01, 0xFF, 0x00, 0x00]));    // commit -- REQUIRED
     return ok;
   } catch (e) { return false; }
 }
@@ -6192,7 +6192,7 @@ function exp2NearestHostile(t, radius) {
 function exp2Craft(remnant, action) {
   const id = remnant.id >>> 0, h = EXP2_HANDLE >>> 0;
   const pkt = new Uint8Array([
-    0x02, 0xFF, 0x01,
+    0x03, 0x01, 0x01,
     (id >>> 24) & 0xff, (id >>> 16) & 0xff, (id >>> 8) & 0xff, id & 0xff,
     (h >>> 24) & 0xff, (h >>> 16) & 0xff, (h >>> 8) & 0xff, h & 0xff,
     action & 0xff, 0x00, 0x00, 0x00,
@@ -16307,7 +16307,7 @@ function findMapDeviceEntity() {
 function buildCustomTraversePacket(x, y) {
   const xBytes = int32ToBytesBE(x);
   const yBytes = int32ToBytesBE(y);
-  return new Uint8Array([0x00, 0xF7, 0x01, ...xBytes, ...yBytes]);
+  return new Uint8Array([0x00, 0xF8, 0x01, ...xBytes, ...yBytes]);
 }
 
 function computeTraversePacketDebug() {
@@ -16320,7 +16320,7 @@ function computeTraversePacketDebug() {
     const { x, y } = hideoutActivationKey;
     const xBytes = int32ToBytesBE(x);
     const yBytes = int32ToBytesBE(y);
-    const packet = new Uint8Array([0x00, 0xF7, 0x01, ...xBytes, ...yBytes]);
+    const packet = new Uint8Array([0x00, 0xF8, 0x01, ...xBytes, ...yBytes]);
     result.available = true;
     result.hex = packetToHex(packet);
     result.actX = x;
@@ -16340,7 +16340,7 @@ function computeTraversePacketDebug() {
         const ay = n.activationY;
         const xB = int32ToBytesBE(ax);
         const yB = int32ToBytesBE(ay);
-        const pkt = new Uint8Array([0x00, 0xF7, 0x01, ...xB, ...yB]);
+        const pkt = new Uint8Array([0x00, 0xF8, 0x01, ...xB, ...yB]);
         const name = n.shortName || n.fullName || `Node ${i}`;
         result.nodeInfo.push({
           index: i,
@@ -16384,7 +16384,7 @@ function buildTraversePacket() {
   const { x, y } = hideoutActivationKey;
   const xBytes = int32ToBytesBE(x);
   const yBytes = int32ToBytesBE(y);
-  const packet = new Uint8Array([0x00, 0xF7, 0x01, ...xBytes, ...yBytes]);
+  const packet = new Uint8Array([0x00, 0xF8, 0x01, ...xBytes, ...yBytes]);
   log(`[Traverse] Activation key=(${x}, ${y}) Packet: ${packetToHex(packet)}`);
   return packet;
 }
@@ -16512,7 +16512,7 @@ let depthsNoTargetLogAt = 0;
 //   packet_viewer -> manually click Return to Surface -> copy the SEND op 0x02C9 (9 bytes) -> set byte[6] here.
 // Every send is still area-flip-verified with the physical-exit fallback behind it.
 const DEPTHS_RTS_CLICK = [0x02, 0xC9, 0x01, 0x00, 0x00, 0x00, 0x1E, 0xB2, 0xEE];
-const DEPTHS_RTS_CONFIRM = [0x01, 0xFD, 0x00, 0x01];
+const DEPTHS_RTS_CONFIRM = [0x01, 0xFF, 0x00, 0x01];
 let depthsRtsAt = 0, depthsRtsTries = 0;
 let depthsLeaveMode = false, depthsLeavePendingUntil = 0;
 let depthsCompletedInst = 0;   // depths areaInstance already completed (session-scoped; NOT per-visit reset) -- re-entry skips exploration
@@ -17853,9 +17853,9 @@ function sendHideoutReturnPacketA() {
 }
 
 function sendHideoutReturnPacketB() {
-  // Resurrect 2/2 -- 0177 (the actual respawn/release). Checkpoint resurrect; hideout only when out of revives.
+  // Resurrect 2/2 -- 0178 (the actual respawn/release). Checkpoint resurrect; hideout only when out of revives.
   // Re-captured 2026-06-27 -- replaced stale 0169 (sibling that drifted). Decode workflow w93n0d0nh.
-  const packet = new Uint8Array([0x01, 0x77, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00]);
+  const packet = new Uint8Array([0x01, 0x78, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00]);
   const ok = poe2.sendPacket(packet);
   log(`[Manual] Send hideout-return candidate B: ${packetToHex(packet)} ok=${ok}`);
   return ok;
@@ -18625,8 +18625,8 @@ function findNearestReturnPortal(maxDistance = 140) {
 }
 
 function sendOpenTownPortalPacket() {
-  // Open a town portal. Opcode shifted 00 C4 -> 00 CF in the 2026-06 patch (re-captured live).
-  const packet = new Uint8Array([0x00, 0xCF, 0x01]);
+  // Open a town portal (00 D0).
+  const packet = new Uint8Array([0x00, 0xD0, 0x01]);
   return poe2.sendPacket(packet);
 }
 
@@ -24332,7 +24332,7 @@ function drawUI() {
         if (sel.activationX !== undefined) {
           const xB = int32ToBytesBE(sel.activationX);
           const yB = int32ToBytesBE(sel.activationY);
-          const pkt = new Uint8Array([0x00, 0xF7, 0x01, ...xB, ...yB]);
+          const pkt = new Uint8Array([0x00, 0xF8, 0x01, ...xB, ...yB]);
           ImGui.text(`  ActivationKey: (${sel.activationX}, ${sel.activationY})`);
           ImGui.text(`  Packet: ${packetToHex(pkt)}`);
           if (sel.activationRawBytes) {
@@ -24402,7 +24402,7 @@ function drawUI() {
         if (sel.activationX !== undefined) {
           const xB5 = int32ToBytesBE(sel.activationX);
           const yB5 = int32ToBytesBE(sel.activationY);
-          const pkt5 = new Uint8Array([0x00, 0xF7, 0x01, ...xB5, ...yB5]);
+          const pkt5 = new Uint8Array([0x00, 0xF8, 0x01, ...xB5, ...yB5]);
           ImGui.text(`Packet: ${packetToHex(pkt5)}`);
           if (ImGui.button("Send Activation Packet##opt1")) {
             const ok = poe2.sendPacket(pkt5);
@@ -24462,7 +24462,7 @@ function drawUI() {
             // 4. Send activation packet
             const xBA = int32ToBytesBE(sel.activationX);
             const yBA = int32ToBytesBE(sel.activationY);
-            const pktA = new Uint8Array([0x00, 0xF7, 0x01, ...xBA, ...yBA]);
+            const pktA = new Uint8Array([0x00, 0xF8, 0x01, ...xBA, ...yBA]);
             const sent = poe2.sendPacket(pktA);
             opt1Log(`Sent packet: ${packetToHex(pktA)} -> ${sent}`);
 

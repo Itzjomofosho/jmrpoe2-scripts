@@ -541,23 +541,23 @@ function buildDirectionalPacket(packetBytes, deltaX, deltaY) {
 // ============================================================================
 
 /**
- * Send channel start packet (02 D0 01 01)
+ * Send channel start packet (02 E6 01 01)
  * Required before channeled/movement skills
  */
 function sendChannelStart() {
-  return poe2.sendPacket(new Uint8Array([0x02, 0xD0, 0x01, 0x01]));
+  return poe2.sendPacket(new Uint8Array([0x02, 0xE6, 0x01, 0x01]));
 }
 
 /**
- * Send channel end packet (02 D0 01 00)
+ * Send channel end packet (02 E6 01 00)
  * Required after channeled/movement skills
  */
 function sendChannelEnd() {
-  return poe2.sendPacket(new Uint8Array([0x02, 0xD0, 0x01, 0x00]));
+  return poe2.sendPacket(new Uint8Array([0x02, 0xE6, 0x01, 0x00]));
 }
 
 /**
- * Send stop action packet (01 97 01)
+ * Send stop action packet (01 AC 01)
  */
 function sendStopAction() {
   // 050b subpatch: stop-action opcode is 0x01 0xAA 0x01 (was 0xA3 here = the cast opcode, wrong).
@@ -565,8 +565,8 @@ function sendStopAction() {
 }
 
 /**
- * Build continuation packet (01 93 01) for channeled skills (Blink, etc.)
- * Format: 01 93 01 [int32 X BE] [int32 Y BE] [4 skill bytes]
+ * Build continuation packet (01 A8 01) for channeled skills (Blink, etc.)
+ * Format: 01 A8 01 [int32 X BE] [int32 Y BE] [4 skill bytes]
  * @param {number[]} packetBytes - Skill identifier bytes
  * @param {number} deltaX - X offset
  * @param {number} deltaY - Y offset
@@ -576,7 +576,7 @@ function buildContinuationPacket(packetBytes, deltaX, deltaY) {
   const yBytes = int32ToBytesBE(Math.round(deltaY));
   
   return new Uint8Array([
-    0x01, 0x93, 0x01,
+    0x01, 0xA8, 0x01,
     ...xBytes,
     ...yBytes,
     packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3]
@@ -631,11 +631,11 @@ function buildMovementStop() {
 /**
  * Execute a channeled skill (Blink, Dodge Roll, etc.)
  * Packet sequence (Jan 2026 update):
- *   02 D0 01 01                                       <- channel start
+ *   02 E6 01 01                                       <- channel start
  *   01 90 01 [skill] 04 00 FF 00 [X BE] [Y BE]       <- directional main skill
- *   01 93 01 [X BE] [Y BE] [skill]                    <- continuation (repeated)
- *   02 D0 01 00                                       <- channel end
- *   01 97 01                                          <- stop action
+ *   01 A8 01 [X BE] [Y BE] [skill]                    <- continuation (repeated)
+ *   02 E6 01 00                                       <- channel end
+ *   01 AC 01                                          <- stop action
  *
  * @param {number[]} packetBytes - Skill identifier bytes
  * @param {number} deltaX - X offset
