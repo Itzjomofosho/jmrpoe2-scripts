@@ -5602,7 +5602,7 @@ function readMapObjectiveState(now) {
     const ok = a => a > 0x10000000000 && a < 0x7ff000000000;
     const ig = Number(poe2.getInGameState());
     if (ig) {
-      for (const ch of [[0x4e0, 0xd8], [0x2f0, 0x328]]) {   // base-game mgr / UI-root holder -> +424 = objState
+      for (const ch of [[0x4e0, 0xd8], [0x2f0, 0x310]]) {   // base-game mgr / UI-root holder -> +424 = objState
         const m = r(ig + ch[0]); if (!ok(m)) continue;
         const s = r(m + ch[1]); if (!ok(s)) continue;
         const os = r(s + 424); if (!ok(os)) continue;
@@ -5921,7 +5921,7 @@ function exp2OfferedFromUI() {
   if (catalog.length) exp2CatalogAlive = true; else return null;
   const root = poe2.getUiRoot(); if (!root) return null;
   const kids = (el) => { const out = []; if (!el) return out; const f = poe2.readMemory(el + 0x10, 'int64'), l = poe2.readMemory(el + 0x18, 'int64'); if (f && l > f) { let n = (l - f) / 8; if (n > 400) n = 400; for (let i = 0; i < n; i++) { const c = poe2.readMemory(f + i * 8, 'int64'); if (c) out.push(c); } } return out; };
-  const vis = (el) => { try { return ((poe2.readMemory(el + 0x180, 'uint32') >>> 0) & (1 << 0xB)) !== 0; } catch (e) { return false; } };
+  const vis = (el) => { try { return ((poe2.readMemory(el + 0x168, 'uint32') >>> 0) & (1 << 0xB)) !== 0; } catch (e) { return false; } };
   const navp = (el, ix) => { let c = el; for (const i of ix) { const k = kids(c); if (i >= k.length) return 0; c = k[i]; } return c; };
   // recipe panel = a VISIBLE root child whose [3,2,*,0] subtree is the big catalog tile-list (~321 tiles).
   // The 3rd nav step drifts across game builds ([2] pre-0.5.4c -> [1] on 0.5.4c, live-verified: the offered
@@ -5947,7 +5947,7 @@ function exp2OfferedFromUI() {
     if (!vis(t)) continue;                                  // only craftable (visible) tiles are OFFERED
     const tk = kids(t);
     const ne = tk[0]; if (!ne) continue;
-    let uiName = ''; try { uiName = poe2.readWideStringPtr(ne + 0x390) || ''; } catch (e) {}
+    let uiName = ''; try { uiName = poe2.readWideStringPtr(ne + 0x378) || ''; } catch (e) {}
     if (!uiName) continue;
     const tileRunes = Math.max(0, tk.length - 1);           // child 0 = name (only child WITH text); icons after it = rune count
     // CASCADE disambiguation (user 2026-06-27): LEVEL 1 = name. If that ties (dup names like the rune3/rune5 orbs),
@@ -16586,8 +16586,8 @@ function depthsSurfaceButtonVisible() {
     if (typeof poe2.getUiRoot !== 'function' || typeof poe2.readMemory !== 'function') return null;
     const root = poe2.getUiRoot(); if (!root) return null;
     const kids = (el) => { const out = []; if (!el) return out; const f = poe2.readMemory(el + 0x10, 'int64'), l = poe2.readMemory(el + 0x18, 'int64'); if (f && l > f && (l - f) < 3200) { const n = (l - f) / 8; for (let i = 0; i < n; i++) { const c = poe2.readMemory(f + i * 8, 'int64'); out.push(c || 0); } } return out; };
-    const vis = (el) => { try { return ((poe2.readMemory(el + 0x180, 'uint32') >>> 0) & (1 << 0xB)) !== 0; } catch (e) { return false; } };
-    const interactive = (el) => { try { return ((poe2.readMemory(el + 0x180, 'uint32') >>> 0) & 0x40000) !== 0; } catch (e) { return false; } };
+    const vis = (el) => { try { return ((poe2.readMemory(el + 0x168, 'uint32') >>> 0) & (1 << 0xB)) !== 0; } catch (e) { return false; } };
+    const interactive = (el) => { try { return ((poe2.readMemory(el + 0x168, 'uint32') >>> 0) & 0x40000) !== 0; } catch (e) { return false; } };
     for (const c of kids(root)) {
       if (!c || !vis(c)) continue;
       const k1 = kids(c); if (k1.length !== 1 || !k1[0]) continue;
@@ -16599,7 +16599,7 @@ function depthsSurfaceButtonVisible() {
       // POE2 (buggily) shows NO button -- are NOT interactive AND are full-screen sized -> reject, so we never
       // false-positive a click on dead UI. (The relog/no-button case is a POE2 bug; we just tolerate it.)
       if (!interactive(g)) continue;
-      const cw = poe2.readMemory(c + 0x288, 'float') || 0;
+      const cw = poe2.readMemory(c + 0x270, 'float') || 0;
       if (!(cw > 0 && cw < 500)) continue;   // a button-sized container, never a full-screen panel
       return c;   // the button CONTAINER element addr (truthy = visible; live-proven the clickable target)
     }
@@ -16608,7 +16608,7 @@ function depthsSurfaceButtonVisible() {
 }
 
 // The transition-PANEL object behind the button (the button's interactive inner node). It carries the game's
-// area-transition data: type marker 14400 @ +0x188, target-area slot @ +0x320. returnToSurfaceDirect() (C++)
+// area-transition data: type marker 14400 @ +0x170, target-area slot @ +0x308. returnToSurfaceDirect() (C++)
 // hands this straight to the game's own sender -- NO click. Returns the panel addr or null.
 function depthsTransitionPanel() {
   try {
@@ -16619,7 +16619,7 @@ function depthsTransitionPanel() {
     const k1 = kids(c); if (!k1.length || !k1[0]) return null;
     const k2 = kids(k1[0]); if (!k2.length || !k2[0]) return null;
     const g = k2[0];   // the interactive 3-kid node = the transition panel
-    if (((poe2.readMemory(g + 0x188, 'uint32') >>> 0) & 0xFFFF) !== 14400) return null;   // verify panel type
+    if (((poe2.readMemory(g + 0x170, 'uint32') >>> 0) & 0xFFFF) !== 14400) return null;   // verify panel type
     return g;
   } catch (_) { return null; }
 }
@@ -17949,7 +17949,7 @@ function atlasNodeHasDelirium(node) {
       const lo = poe2.readMemory(a, 'int32') >>> 0, hi = poe2.readMemory(a + 4, 'int32') >>> 0;
       return hi * 4294967296 + lo;
     };
-    const b = u64(addr + 0x350), e = u64(addr + 0x358);
+    const b = u64(addr + 0x340), e = u64(addr + 0x348);
     if (!(b > 0x10000000000 && b < 0x100000000000) || e <= b || e - b > 0x1000) return false;
     for (let q = b; q < e; q += 4) {
       if ((poe2.readMemory(q, 'int16') & 0xFFFF) === DELIRIUM_MIRROR_STAT) return true;
@@ -17974,7 +17974,7 @@ function atlasNodeIsLogbook(node) {
       return hi * 4294967296 + lo;
     };
     const heap = (p) => p > 0x10000000000 && p < 0x100000000000;
-    const row = u64(addr + 0x300);   if (!heap(row)) return false;
+    const row = u64(addr + 0x2F0);   if (!heap(row)) return false;
     const csFK = u64(row + 0x6c);     if (!heap(csFK)) return false;
     const cs = poe2.readWideString(u64(csFK));
     return !!cs && /logbook/i.test(cs);   // catches both "Logbook" and "LogbookBoss"
@@ -18029,14 +18029,14 @@ function atlasNodeContentNames(node) {
     };
     const heap = (p) => p > 0x10000000000 && p < 0x100000000000;
     const names = [];
-    const ab = u64(addr + 0x368), ae = u64(addr + 0x370);   // Channel A
+    const ab = u64(addr + 0x358), ae = u64(addr + 0x360);   // Channel A
     if (heap(ab) && ae >= ab && ae - ab <= 0x800) {
       for (let q = ab; q < ae; q++) {
         const i = poe2.readMemory(q, 'int8') & 0xFF;
         if (i < ENDGAME_MAP_CONTENT.length) names.push(ENDGAME_MAP_CONTENT[i]);
       }
     }
-    const bb = u64(addr + 0x350), be = u64(addr + 0x358);   // Channel B
+    const bb = u64(addr + 0x340), be = u64(addr + 0x348);   // Channel B
     if (heap(bb) && be > bb && be - bb <= 0x1000) {
       for (let q = bb; q < be; q += 4) {
         const nm = MAP_CONTENT_STATS[poe2.readMemory(q, 'int16') & 0xFFFF];

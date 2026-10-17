@@ -127,7 +127,7 @@ function findObjState() {
   const u32 = a => Number(Memory.readU32(a)) >>> 0;
   const ok  = a => a > 0x10000000000 && a < 0x7ff000000000;
   const ig  = Number(poe2.getInGameState()); if (!ig) return 0;
-  const CHAINS = [[0x4e0, 0xd8], [0x2f0, 0x328]];   // A=base-game mgr, B=UI-root holder; both -> +424 = objState
+  const CHAINS = [[0x4e0, 0xd8], [0x2f0, 0x310]];   // A=base-game mgr, B=UI-root holder; both -> +424 = objState
   for (let i = 0; i < CHAINS.length; i++) {
     const m = r(ig + CHAINS[i][0]); if (!ok(m)) continue;
     const s = r(m + CHAINS[i][1]);  if (!ok(s)) continue;

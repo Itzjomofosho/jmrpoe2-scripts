@@ -13,8 +13,8 @@
 
 // ── UI element layout (verified) ──
 //   children StdVector {first,last} @ element +0x10 / +0x18 (8-byte child pointers)
-//   visibility flag @ element +0x180, bit 0x0B
-//   text: objectives panel uses Text16Ptr @ +0x588; label elements use +0x390
+//   visibility flag @ element +0x168, bit 0x0B
+//   text: objectives panel uses Text16Ptr @ +0x570; label elements use +0x378
 
 export function uiRoot(poe2) { return poe2.getUiRoot ? (poe2.getUiRoot() || 0) : 0; }
 
@@ -47,7 +47,7 @@ export function uiNav(poe2, root, idxs) {
 
 export function uiVisible(poe2, el) {
   if (!el) return false;
-  const f = poe2.readMemory(el + 0x180, 'uint32');
+  const f = poe2.readMemory(el + 0x168, 'uint32');
   return (f & (1 << 0x0B)) !== 0;
 }
 
@@ -67,13 +67,13 @@ export function getQuestList(poe2) {
   const list = uiNav(poe2, root, [22, 7, 1, 3]);
   const quests = [];
   for (const e of uiChildren(poe2, list)) {
-    // id @ +0x2e0 is ptr -> ptr -> wchar* : read the inner pointer, then readWideStringPtr
-    const idPtr = poe2.readMemory(e + 0x2e0, 'int64');
+    // id @ +0x2c8 is ptr -> ptr -> wchar* : read the inner pointer, then readWideStringPtr
+    const idPtr = poe2.readMemory(e + 0x2c8, 'int64');
     const id = idPtr ? (poe2.readWideStringPtr(idPtr) || '') : '';
     const titleEl = uiNav(poe2, e, [0, 0, 0]);
     const objEl = uiNav(poe2, e, [0, 0, 1]);
-    const name = titleEl ? uiText(poe2, titleEl, 0x390) : '';
-    const objective = objEl ? uiText(poe2, objEl, 0x390) : '';
+    const name = titleEl ? uiText(poe2, titleEl, 0x378) : '';
+    const objective = objEl ? uiText(poe2, objEl, 0x378) : '';
     if (id || name) quests.push({ id, name, currentObjective: objective });
   }
   return quests;
@@ -86,11 +86,11 @@ export function getTrackedQuests(poe2) {
   const tracker = uiNav(poe2, root, [7, 1, 0, 0, 0]);
   const out = [];
   for (const q of uiChildren(poe2, tracker)) {
-    const idPtr = poe2.readMemory(q + 0x338, 'int64');
+    const idPtr = poe2.readMemory(q + 0x320, 'int64');
     const id = idPtr ? (poe2.readWideStringPtr(idPtr) || '') : '';
-    // title label is a descendant; commonly q.0.0.0 +0x390
+    // title label is a descendant; commonly q.0.0.0 +0x378
     const titleEl = uiNav(poe2, q, [0, 0, 0]);
-    const name = titleEl ? uiText(poe2, titleEl, 0x390) : '';
+    const name = titleEl ? uiText(poe2, titleEl, 0x378) : '';
     if (id || name) out.push({ id, name });
   }
   return out;
@@ -178,7 +178,7 @@ export function walkEntityMap(poe2, mapHead, max = 5000) {
 export function allAreaEntities(poe2, max = 8000) {
   const ai = poe2.getAreaInstance ? poe2.getAreaInstance() : 0;
   if (!ai) return [];
-  return walkEntityMap(poe2, ai + 0x6c0, max).concat(walkEntityMap(poe2, ai + 0x6d0, max));
+  return walkEntityMap(poe2, ai + 0x6f0, max).concat(walkEntityMap(poe2, ai + 0x700, max));
 }
 
 /** Pure-JS transition destinations (mirror of native getAreaTransitions, minus position). For

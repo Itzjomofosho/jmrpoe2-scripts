@@ -110,7 +110,7 @@ function getSpecialTraitString(flags) {
 // non-selectable node just toggles the popup closed, so flag/dim them here.
 function isNodeSelectable(node) {
   if (!node || !node.address) return false;
-  try { return (poe2.readMemory(Math.floor(node.address) + 815, "int32") & 3) === 1; }
+  try { return (poe2.readMemory(Math.floor(node.address) + 799, "int32") & 3) === 1; }
   catch (e) { return false; }
 }
 
@@ -125,10 +125,10 @@ function readMapInfo(nodeAddr) {
   const heap = (p) => p > 0x10000000000 && p < 0x100000000000;
   const wstr = (p) => { try { if (!heap(p)) return null; const s = poe2.readWideString(p); return (s && s.length < 256) ? s : null; } catch (e) { return null; } };
   try {
-    const row = u64(node + 0x300);     if (!heap(row)) return null;
+    const row = u64(node + 0x2F0);     if (!heap(row)) return null;
     const rowMeta = u64(row);          if (!heap(rowMeta)) return null;
     const info = {
-      baseMapName: wstr(u64(rowMeta + 0x08)),   // "Confluence" (node+0x2E0 is empty for maps)
+      baseMapName: wstr(u64(rowMeta + 0x08)),   // "Confluence" (node+0x2D0 is empty for maps)
       areaId:      wstr(u64(rowMeta + 0x00)),   // "MapSevenWaters"
       flavorText:  wstr(u64(row + 0x20)),       // "Where nomads share tales..."
       mapTypeTag:  poe2.readMemory(rowMeta + 0x2A, "int32") & 0xFFFF,
@@ -184,7 +184,7 @@ function u64r(a) { const lo = poe2.readMemory(a, "int32") >>> 0, hi = poe2.readM
 function gridKey(node) {
   if (!node || !node.address) return null;
   const a = Math.floor(node.address);
-  try { return (poe2.readMemory(a + 0x320, "int32") | 0) + "," + (poe2.readMemory(a + 0x324, "int32") | 0); }
+  try { return (poe2.readMemory(a + 0x310, "int32") | 0) + "," + (poe2.readMemory(a + 0x314, "int32") | 0); }
   catch (e) { return null; }
 }
 function syncSelection() {
@@ -225,7 +225,7 @@ const VALUE_SHIFT = 6;               // depth% = raw>>6; fogBankId = raw & 0x3F 
 function readContentTraits(nodeAddr) {
   if (!nodeAddr) return [];
   const node = Math.floor(nodeAddr);
-  const b = u64r(node + 0x368), e = u64r(node + 0x370);
+  const b = u64r(node + 0x358), e = u64r(node + 0x360);
   if (!(b > 0x10000000000 && b < 0x100000000000) || e < b || e - b > 0x800) return [];
   const out = [];
   for (let q = b; q < e; q++) { const i = poe2.readMemory(q, "int8") & 0xFF; out.push(i < 66 ? ENDGAME_CONTENT[i] : ("#" + i)); }
@@ -235,7 +235,7 @@ function readContentTraits(nodeAddr) {
 function readMechanicsRaw(nodeAddr) {
   if (!nodeAddr) return [];
   const node = Math.floor(nodeAddr);
-  const b = u64r(node + 0x350), e = u64r(node + 0x358);
+  const b = u64r(node + 0x340), e = u64r(node + 0x348);
   if (!(b > 0x10000000000 && b < 0x100000000000) || e <= b || e - b > 0x1000) return [];
   const out = [];
   for (let q = b; q < e; q += 4) {
@@ -443,7 +443,7 @@ function indexByAddr(nodes, addr) {
 // is isNodeSelectable() above. Both read the same byte the game gates clicks on.
 function isCompletedNode(node) {
   if (!node || !node.address) return false;
-  try { return (poe2.readMemory(Math.floor(node.address) + 0x32F, "int32") & 3) === 3; }
+  try { return (poe2.readMemory(Math.floor(node.address) + 0x31F, "int32") & 3) === 3; }
   catch (e) { return false; }
 }
 
@@ -816,8 +816,8 @@ function onDrawUI() {
       // was wrong (always 0 on 050b).
       if (node.address) {
         const nb = Math.floor(node.address);
-        const a = (poe2.readMemory(nb + 0x320, "int32") >>> 0);
-        const b = (poe2.readMemory(nb + 0x324, "int32") >>> 0);
+        const a = (poe2.readMemory(nb + 0x310, "int32") >>> 0);
+        const b = (poe2.readMemory(nb + 0x314, "int32") >>> 0);
         const be = (v) => [(v>>>24)&0xFF,(v>>>16)&0xFF,(v>>>8)&0xFF,v&0xFF]
           .map(x => x.toString(16).toUpperCase().padStart(2,"0")).join(" ");
         ImGui.separator();
@@ -911,8 +911,8 @@ function onDrawUI() {
           // what the game's TRAVERSE button sends. REQUIRES a waystone in the map
           // device (the 0x01 byte), same precondition as a manual traverse.
           const nb = Math.floor(node.address);
-          const a = poe2.readMemory(nb + 0x320, "int32") >>> 0;
-          const b = poe2.readMemory(nb + 0x324, "int32") >>> 0;
+          const a = poe2.readMemory(nb + 0x310, "int32") >>> 0;
+          const b = poe2.readMemory(nb + 0x314, "int32") >>> 0;
           const pkt = new Uint8Array([
             0x00, 0xF8, 0x01,
             (a>>>24)&0xFF, (a>>>16)&0xFF, (a>>>8)&0xFF, a&0xFF,
@@ -930,7 +930,7 @@ function onDrawUI() {
         }
       }
       if (ImGui.isItemHovered()) {
-        ImGui.setTooltip("Sends the real 0xF8 traverse packet (00 F8 01 + BE(a) + BE(b)\nfrom node+0x320/+0x324). REQUIRES a waystone in the map device,\njust like clicking TRAVERSE manually. This actually travels.");
+        ImGui.setTooltip("Sends the real 0xF8 traverse packet (00 F8 01 + BE(a) + BE(b)\nfrom node+0x310/+0x314). REQUIRES a waystone in the map device,\njust like clicking TRAVERSE manually. This actually travels.");
       }
       ImGui.sameLine();
       if (ImGui.button("Probe Node")) {
