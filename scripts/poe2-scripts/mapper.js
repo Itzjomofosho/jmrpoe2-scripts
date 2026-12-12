@@ -2648,9 +2648,9 @@ let _steerSign = 1;   // hysteresis: which side we steered around the LAST wall 
 // packets) if a far move produces none. moveTowardGridPos is the SINGLE choke point (stepPathWalker + every direct chase
 // route through it), so this one guard covers all mapper movement.
 let clickToMoveDisabled = false;            // preflight tripped -> heading packets for the rest of the session
-// Frame REBUILT 2026-06-28 from a live capture (01 B7 ... 29 09 04 00 FF 00 | dx | dy, 19B + the 01BF release) -- no
-// longer desyncs. But behavior was rough live (yoyo'd over items / no-progress on far loot / skipped abysses), so it's
-// OFF for now (user: "screw click to move, WASD for now; revisit"). Flip true + un-hide the checkbox when we tune it.
+// Frame: 01 B7 ... 29 09 04 00 FF 00 | dx | dy (19B) + the 01BF release (see sendBotMoveTo). Behavior was rough live
+// (yoyo'd over items / no-progress on far loot / skipped abysses), so it's OFF for now (user: "screw click to move,
+// WASD for now; revisit"). Flip true + un-hide the checkbox when we tune it.
 const CLICK_TO_MOVE_READY = false;
 let _ctmTryAt = 0, _ctmTryPx = NaN, _ctmTryPy = NaN;
 function clickToMovePreflightTick(pgx, pgy, gridDist) {
