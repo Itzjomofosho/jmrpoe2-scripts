@@ -2642,13 +2642,13 @@ const NAV_ON = true;
 
 let _steerSign = 1;   // hysteresis: which side we steered around the LAST wall (commit to one side -> kill the left/right flip-flop yoyo)
 // ============================== CLICK-TO-MOVE backend ==============================
-// Route grid movement through the GAME pathfinder via the 0xA3 move-to-POSITION packet (sendBotMoveTo) instead of a
+// Route grid movement through the GAME pathfinder via the 01B7 Move-skill packet (sendBotMoveTo) instead of a
 // blind grid HEADING -> the game sees real collision, so no wall-jab / dither yoyo. Guarded by clickToMove (default ON).
-// 0xA3 is INERT unless the in-game Move keybind = Mouse, so a PREFLIGHT watches for motion and auto-disables (-> heading
+// It is INERT unless the in-game Move keybind = Mouse, so a PREFLIGHT watches for motion and auto-disables (-> heading
 // packets) if a far move produces none. moveTowardGridPos is the SINGLE choke point (stepPathWalker + every direct chase
 // route through it), so this one guard covers all mapper movement.
 let clickToMoveDisabled = false;            // preflight tripped -> heading packets for the rest of the session
-// Frame REBUILT 2026-06-28 from a live capture (01 A3 ... 29 09 04 00 FF 00 | dx | dy, 19B + the 01AB release) -- no
+// Frame REBUILT 2026-06-28 from a live capture (01 B7 ... 29 09 04 00 FF 00 | dx | dy, 19B + the 01BF release) -- no
 // longer desyncs. But behavior was rough live (yoyo'd over items / no-progress on far loot / skipped abysses), so it's
 // OFF for now (user: "screw click to move, WASD for now; revisit"). Flip true + un-hide the checkbox when we tune it.
 const CLICK_TO_MOVE_READY = false;
@@ -2670,7 +2670,7 @@ function sendClickMoveLimited(playerGX, playerGY, targetGX, targetGY) {
   if (now < dodgeMoveSuppressUntil) return false;
   if (now - lastMovePacketTime < minGap) return false;
   if (now - lastStopPacketTime < 120) return false;
-  const ok = sendBotMoveTo(targetGX - playerGX, targetGY - playerGY);  // 0xA3 grid-DELTA move -> game pathfinds to (player+delta)
+  const ok = sendBotMoveTo(targetGX - playerGX, targetGY - playerGY);  // grid-DELTA move -> game pathfinds to (player+delta)
   if (ok !== false) lastMovePacketTime = now;
   return ok;
 }
@@ -10161,16 +10161,16 @@ function bossIsActing(entity, nowMs) {
     act !== 'move' && act !== 'walk' && act !== 'run' && act !== 'idle';
 }
 
-// Post-patch dodge (re-captured 2026-06-21): a SINGLE 01 A3 skill-activate -- NO 00 63 move, and NOT the
-// executeChanneledSkill wrapper (its 02 D0 channel packets are stale and DC the client). The bare 01 A3
-// rolls cleanly; adding a 00 63 heading made it over-travel. buildDirectionalPacket = same proven builder
-// our attacks use. dirGX/dirGY = grid-space roll direction (encoded into the 01 A3 deltas).
+// Dodge = a SINGLE 01B7 skill-activate -- NO move packet, and NOT the executeChanneledSkill wrapper
+// (its channel packets DC the client). The bare skill-activate rolls cleanly; adding a move heading
+// made it over-travel. buildDirectionalPacket = same proven builder
+// our attacks use. dirGX/dirGY = grid-space roll direction (encoded into the packet deltas).
 function sendDodgeRoll(dirGX, dirGY) {
   const mag = Math.hypot(dirGX, dirGY) || 1;
   const dx = Math.round((dirGX / mag) * 46);
   const dy = Math.round((dirGY / mag) * 46);
   try {
-    poe2.sendPacket(buildDirectionalPacket([0x80, 0x00, 0x00, 0x40], dx, dy)); // 01 A3 activate DodgeRoll
+    poe2.sendPacket(buildDirectionalPacket([0x80, 0x00, 0x00, 0x40], dx, dy)); // activate DodgeRoll
     return true;
   } catch (e) { log(`[Dodge] sendDodgeRoll error: ${e}`); return false; }
 }

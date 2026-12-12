@@ -114,7 +114,13 @@ let communityLoaded = 0;
           communityLoaded++;
           console.log(`✓ Community: ${meta.name}${meta.author ? ` by ${meta.author}` : ''}`);
         } catch (e) {
-          console.error(`✗ Failed to load CommunityScripts/${dir}: ${e}`);
+          // A folder without main.js is plugin data (e.g. QuestTracker/data read by SpikenQOL), not a plugin.
+          let hasMain = true;
+          if (typeof fs !== 'undefined') {
+            try { fs.readFile(`CommunityScripts/${dir}/main.js`); } catch (_) { hasMain = false; }
+          }
+          if (hasMain) console.error(`✗ Failed to load CommunityScripts/${dir}: ${e}`);
+          else console.log(`CommunityScripts/${dir}: no main.js, skipped`);
         }
       }
     }
