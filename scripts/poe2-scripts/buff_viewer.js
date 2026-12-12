@@ -223,7 +223,7 @@ function updateMonsters(player, now) {
   const entities = currentSettings.showMonsters ? (POE2Cache.getSharedEntities() || []) : [];
   const names = new Map();
   if (player.id) names.set(player.id, 'you');
-  for (const e of entities) if (e && e.id && !names.has(e.id)) names.set(e.id, monsterName(e));
+  for (const e of entities) if (e && e.id && !names.has(e.id)) names.set(e.id, e.isLocalPlayer ? 'you' : monsterName(e));
   sourceNames = names;
 
   const monsters = [];
