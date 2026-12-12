@@ -24,6 +24,7 @@ import { bindingsTestPlugin } from './bindings_test.js';
 import { mapContentPlugin } from './map_content.js';
 import { inventoryViewerPlugin } from './inventory_viewer.js';
 import { stashSorterPlugin } from './stash_sorter.js';
+import { buffViewerPlugin } from './buff_viewer.js';
 
 console.log("========================================");
 console.log("POE2 Main Script Starting!");
@@ -72,6 +73,9 @@ catch (e) { console.error("✗ Failed to register inventory_viewer:", e); }
 try { Plugins.register("stash_sorter", stashSorterPlugin, false); registered++; }
 catch (e) { console.error("✗ Failed to register stash_sorter:", e); }
 
+try { Plugins.register("buff_viewer", buffViewerPlugin, false); registered++; }
+catch (e) { console.error("✗ Failed to register buff_viewer:", e); }
+
 console.log(`✓ ${registered} core plugins registered`);
 
 // ============================================================
@@ -117,7 +121,7 @@ let communityLoaded = 0;
           // A folder without main.js is plugin data (e.g. QuestTracker/data read by SpikenQOL), not a plugin.
           let hasMain = true;
           if (typeof fs !== 'undefined') {
-            try { fs.readFile(`CommunityScripts/${dir}/main.js`); } catch (_) { hasMain = false; }
+            try { fs.access(`CommunityScripts/${dir}/main.js`, 0); } catch (_) { hasMain = false; }
           }
           if (hasMain) console.error(`✗ Failed to load CommunityScripts/${dir}: ${e}`);
           else console.log(`CommunityScripts/${dir}: no main.js, skipped`);
