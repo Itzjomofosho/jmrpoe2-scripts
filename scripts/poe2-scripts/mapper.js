@@ -5879,7 +5879,7 @@ function exp2RankCandidates(runeCount) {
 }
 function exp2Select(remnant, idx) {                       // 00 FA 01 + htonl(idx) + htonl(id), THEN 01 FF 00 00 commit
   const id = remnant.id >>> 0;
-  const pkt = new Uint8Array([0x00, 0xFA, 0x01,
+  const pkt = new Uint8Array([0x01, 0x08, 0x01,
     (idx >>> 24) & 0xff, (idx >>> 16) & 0xff, (idx >>> 8) & 0xff, idx & 0xff,
     (id >>> 24) & 0xff, (id >>> 16) & 0xff, (id >>> 8) & 0xff, id & 0xff]);
   // LIVE-PROVEN 2026-06-27 (full capture of manual select recipes 2+4, then a WORKING bot replay -- Transmutation
@@ -5889,7 +5889,7 @@ function exp2Select(remnant, idx) {                       // 00 FA 01 + htonl(id
   // Game RECVs 0300 to confirm. (00 00, NOT the 00 01 of the combination-change variant.)
   try {
     const ok = poe2.sendPacket(pkt);
-    poe2.sendPacket(new Uint8Array([0x01, 0xFF, 0x00, 0x00]));    // commit -- REQUIRED
+    poe2.sendPacket(new Uint8Array([0x02, 0x18, 0x00, 0x00]));    // commit -- REQUIRED
     return ok;
   } catch (e) { return false; }
 }
@@ -6201,7 +6201,7 @@ function exp2Craft(remnant, action) {
 }
 function exp2Open(remnant) {
   try { interactWithEntity(remnant); } catch (_) {}                       // 01A3 ... press (opens panel)
-  try { poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); } catch (_) {} // 01AA release
+  try { poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01])); } catch (_) {} // 01AA release
 }
 // Stationary = rounded grid pos unchanged for VERISIUM_SETTLE_MS across CONTIGUOUS samples. A call gap >500ms means
 // another system owned the frames (dodge/opener steal, phase change) -> start fresh; never credit unobserved time.
@@ -8221,7 +8221,7 @@ function runHiveDefense(player, now) {
   if (now - hiveDefStart > 20000 && now - hiveHealAt > 5000) {
     try { for (const h of (poe2.getEntities({ nameContains: 'AilithHeal', lightweight: true }) || [])) {
       if (!/AilithHeal/i.test(h.name || '')) continue;
-      interactWithEntity(h); poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); hiveHealAt = now;
+      interactWithEntity(h); poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01])); hiveHealAt = now;
       log(`[Hive] Heal Ailith (interact HealDaemon id=${h.id})`); break;
     } } catch (_) {}
   }
@@ -8297,7 +8297,7 @@ function hiveArrivalDwell(player, e, chosenKey, dP, step, now, label) {
     if (dS > 14) { MI.direct(MOV.hive, player.gridX, player.gridY, stab.gridX, stab.gridY); statusMessage = `Breach Hive: to Stabiliser ${Math.round(dS)}u`; return 'dwell'; }
     if (hiveSummonCount < 5 && now - hiveSummonAt >= 1000) {
       hiveSummonAt = now; hiveSummonCount++;
-      try { interactWithEntity(stab); poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); } catch (_) {}
+      try { interactWithEntity(stab); poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01])); } catch (_) {}
       log(`[Hive] Summon Ailith (interact Stabiliser id=${stab.id}, attempt ${hiveSummonCount}/5)`);
     }
     // Fire the summon while KITING around the Stabiliser (stays in interact range, never a stationary target in the swarm).
@@ -16395,7 +16395,7 @@ function interactWithEntity(target) {
   // The FF 08 flag requires the grid coords to follow -- omitting them (old code) DC'd on portal-take.
   const id = (((typeof target === 'object' && target) ? target.id : target) >>> 0);
   const be4 = v => [(v >>> 24) & 0xFF, (v >>> 16) & 0xFF, (v >>> 8) & 0xFF, v & 0xFF];
-  const bytes = [0x01, 0xA5, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08, ...be4(id)];
+  const bytes = [0x01, 0xB7, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08, ...be4(id)];
   if (typeof target === 'object' && target && Number.isFinite(target.gridX) && Number.isFinite(target.gridY)) {
     bytes.push(...be4(Math.floor(target.gridX)), ...be4(Math.floor(target.gridY)));
   }
@@ -16511,8 +16511,8 @@ let depthsNoTargetLogAt = 0;
 // the leave loop -- so on any future update this WILL need a re-capture:
 //   packet_viewer -> manually click Return to Surface -> copy the SEND op 0x02C9 (9 bytes) -> set byte[6] here.
 // Every send is still area-flip-verified with the physical-exit fallback behind it.
-const DEPTHS_RTS_CLICK = [0x02, 0xC9, 0x01, 0x00, 0x00, 0x00, 0x1E, 0xB2, 0xEE];
-const DEPTHS_RTS_CONFIRM = [0x01, 0xFF, 0x00, 0x01];
+const DEPTHS_RTS_CLICK = [0x02, 0xEA, 0x01, 0x00, 0x00, 0x00, 0x1E, 0xB2, 0xEE];
+const DEPTHS_RTS_CONFIRM = [0x02, 0x18, 0x00, 0x01];
 let depthsRtsAt = 0, depthsRtsTries = 0;
 let depthsLeaveMode = false, depthsLeavePendingUntil = 0;
 let depthsCompletedInst = 0;   // depths areaInstance already completed (session-scoped; NOT per-visit reset) -- re-entry skips exploration
@@ -17834,7 +17834,7 @@ function openMapDevice() {
   const md = (poe2.getTileEntities({ nameContains: 'MapDevice' }) || [])[0];
   if (!md) { log('[Atlas] openMapDevice: device not found'); return false; }
   interactWithEntity(md);                               // 01 A3 ... press
-  poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));  // 01 AA 01 release
+  poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01]));  // 01 AA 01 release
   log('[Atlas] openMapDevice -> press+release device id=' + md.id);
   return true;
 }
@@ -17855,7 +17855,7 @@ function sendHideoutReturnPacketA() {
 function sendHideoutReturnPacketB() {
   // Resurrect 2/2 -- 0178 (the actual respawn/release). Checkpoint resurrect; hideout only when out of revives.
   // Re-captured 2026-06-27 -- replaced stale 0169 (sibling that drifted). Decode workflow w93n0d0nh.
-  const packet = new Uint8Array([0x01, 0x78, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00]);
+  const packet = new Uint8Array([0x01, 0x8A, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00]);
   const ok = poe2.sendPacket(packet);
   log(`[Manual] Send hideout-return candidate B: ${packetToHex(packet)} ok=${ok}`);
   return ok;
@@ -18626,7 +18626,7 @@ function findNearestReturnPortal(maxDistance = 140) {
 
 function sendOpenTownPortalPacket() {
   // Open a town portal (00 D0).
-  const packet = new Uint8Array([0x00, 0xD0, 0x01]);
+  const packet = new Uint8Array([0x00, 0xDD, 0x01]);
   return poe2.sendPacket(packet);
 }
 
@@ -19082,7 +19082,7 @@ function processHideoutFlow(now) {
         log('[Hideout] WARNING: Map Device entity ID is 0 - interaction may fail');
       }
       interactWithEntity(mapDevice);                        // 01 A3 press
-      poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));  // 01 AA 01 release -- BOTH are required;
+      poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01]));  // 01 AA 01 release -- BOTH are required;
       // press alone just toggles/flashes the device without opening the atlas (matches openMapDevice()).
       hideoutMapDeviceInteractAt = now;
       hideoutLastActionTime = now;
@@ -19351,7 +19351,7 @@ function processHideoutFlow(now) {
           const md = findMapDeviceEntity();
           if (md) {
             interactWithEntity(md);                               // 01 A3 press
-            poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01]));  // 01 AA 01 release
+            poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01]));  // 01 AA 01 release
           }
           hideoutLastActionTime = now;
           setState(STATE.HIDEOUT_WAIT_PORTAL);
@@ -23759,7 +23759,7 @@ function processMapper() {
             if (now - precursorBeaconInteractAt >= 1400) {
               precursorBeaconInteractAt = now;
               interactWithEntity(beacon);                                       // 01A3 interact (press)
-              try { poe2.sendPacket(new Uint8Array([0x01, 0xAC, 0x01])); } catch (_) {}  // 01AA release
+              try { poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01])); } catch (_) {}  // 01AA release
               log(`[Precursor] activated Tower Beacon id=${beacon.id}`);
               precursorBeaconActivatedThisMap = true;
             }

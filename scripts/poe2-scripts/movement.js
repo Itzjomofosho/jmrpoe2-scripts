@@ -84,7 +84,7 @@ function buildMovePacket(dirGX, dirGY) {
   }
   const X = sx >= 0 ? [0x80, 0x7F] : [0xBF, 0x81];
   const Y = sy >= 0 ? [0x80, 0x7F] : [0xBF, 0x81];
-  return new Uint8Array([0x00, 0x63, 0x01, X[0], X[1], Y[0], Y[1], 0x00, 0x00, 0x00]);
+  return new Uint8Array([0x00, 0x6E, 0x01, X[0], X[1], Y[0], Y[1], 0x00, 0x00, 0x00]);
 }
 
 /**
@@ -211,7 +211,7 @@ export function moveAngle(angleDegrees, distance = 100) {
  */
 export function stopMovement() {
   // NEW stop: a zero-heading 00 63 packet (old 01 97 01 died in the patch).
-  return poe2.sendPacket(new Uint8Array([0x00, 0x63, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]));
+  return poe2.sendPacket(new Uint8Array([0x00, 0x6E, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]));
 }
 
 // CLICK-TO-MOVE: 0xA3 move action carrying a GRID-space DELTA (target - player). The game pathfinds to (player + delta)
@@ -230,7 +230,7 @@ export function sendBotMoveTo(dx, dy) {
     // 0.5.5: byte[8]=0x01 (was 0x00). LIVE-PROVEN over the bridge -- this exact packet moved the
     // character: 01 A5 01 20 00 29 09 04 01 FF 00 [dx BE][dy BE]. Move skill bytes 20 00 29 09
     // are confirmed from getLocalPlayer().activeSkills ({name:'Move', packetBytes:[32,0,41,9]}).
-    0x01, 0xA5, 0x01, 0x20, 0x00, 0x29, 0x09, 0x04, 0x01, 0xFF, 0x00,
+    0x01, 0xB7, 0x01, 0x20, 0x00, 0x29, 0x09, 0x04, 0x01, 0xFF, 0x00,
     (mx >> 24) & 0xFF, (mx >> 16) & 0xFF, (mx >> 8) & 0xFF, mx & 0xFF,
     (my >> 24) & 0xFF, (my >> 16) & 0xFF, (my >> 8) & 0xFF, my & 0xFF,
   ]));
@@ -246,7 +246,7 @@ export function sendBotMoveTo(dx, dy) {
   // move still works, you only lose the arrival commit (possible overshoot/yoyo on far targets).
   // TO RE-ENABLE: capture one manual ground-click, read the opcode that FOLLOWS the 01A5 move,
   // and restore it here. Do not guess this again.
-  // try { poe2.sendPacket(new Uint8Array([0x01, 0xAD, 0x01, 0x20, 0x00, 0x29, 0x09, 0x00])); } catch (e) {}
+  // try { poe2.sendPacket(new Uint8Array([0x01, 0xBF, 0x01, 0x20, 0x00, 0x29, 0x09, 0x00])); } catch (e) {}
   return ok;
 }
 

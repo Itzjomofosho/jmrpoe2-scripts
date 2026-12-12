@@ -72,7 +72,7 @@ function useHealthPotion() {
   const now = Date.now();
   if (now - lastPotionTime < currentSettings.potionCooldown) return false;
 
-  const packet = new Uint8Array([0x00, 0x8C, 0x01, 0x00, 0x00, 0x00, 0x00]);
+  const packet = new Uint8Array([0x00, 0x97, 0x01, 0x00, 0x00, 0x00, 0x00]);
   const success = poe2.sendPacket(packet);
   console.log(`[Chicken] Health potion used at ${currentSettings.threshold}% threshold (success=${success})`);
   lastPotionTime = now;
@@ -84,7 +84,7 @@ function useManaPotion() {
   const now = Date.now();
   if (now - lastManaPotionTime < currentSettings.manaPotionCooldown) return false;
 
-  const manaPacket = new Uint8Array([0x00, 0x8C, 0x01, 0x00, 0x00, 0x00, 0x01]);
+  const manaPacket = new Uint8Array([0x00, 0x97, 0x01, 0x00, 0x00, 0x00, 0x01]);
   const success = poe2.sendPacket(manaPacket);
   console.log(`[Chicken] Mana potion used at ${currentSettings.manaThreshold}% threshold (success=${success})`);
   lastManaPotionTime = now;
@@ -97,7 +97,7 @@ function exitToCharacterSelect() {
   const now = Date.now();
   if (now - lastExitTime < currentSettings.exitCooldown) return false;  // Still on cooldown
   
-  const packet = new Uint8Array([0x01, 0x73, 0x00]);
+  const packet = new Uint8Array([0x01, 0x85, 0x00]);
   const success = poe2.sendPacket(packet);
   console.log(`[Chicken] EMERGENCY EXIT at ${currentSettings.panicThreshold}% (success=${success})`);
   lastExitTime = now;

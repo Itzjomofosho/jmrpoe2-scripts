@@ -190,7 +190,7 @@ export function moveMatching(srcInvId, dir, tabId, predicate) {
 export function ctrlClickMovePacket(ctxHandle, clickpt, actionByte) {
   const a = (actionByte == null) ? 0x8D : (actionByte & 0xFF);
   return new Uint8Array([
-    0x01, 0x06, 0x01,
+    0x01, 0x14, 0x01,
     (ctxHandle >>> 24) & 0xFF, (ctxHandle >>> 16) & 0xFF, (ctxHandle >>> 8) & 0xFF, ctxHandle & 0xFF,
     0x00, clickpt & 0xFF, (clickpt >>> 8) & 0xFF, a,
   ]);
