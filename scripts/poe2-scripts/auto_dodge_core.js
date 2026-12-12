@@ -1936,8 +1936,8 @@ function performDodge(worldDx, worldDy, label) {
   const screenAngle = gridVectorToScreenAngleDeg(gridDx, gridDy);
   const deltas = angleToDeltas(screenAngle, gridDist);
 
-  // Post-patch dodge = a SINGLE 01 A3 skill-activate (buildDirectionalPacket -- the same shape our attacks
-  // use). The old executeChanneledSkill wrapper fired 02 D0 channel packets that DC'd the client (2026-06-21).
+  // Dodge = a SINGLE 01B7 skill-activate (buildDirectionalPacket -- the same shape our attacks use).
+  // The executeChanneledSkill wrapper's channel packets DC the client.
   const blink = CFG.useBlink ? detectBlinkSkill() : null;
   const skillBytes = (blink && blink.packetBytes && blink.packetBytes.length >= 4) ? blink.packetBytes : DODGE_ROLL_BYTES;
   // DODGE CLAIM: a queued attack packet on the next tick CANCELS the roll animation

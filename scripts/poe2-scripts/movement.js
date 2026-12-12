@@ -235,8 +235,11 @@ export function sendBotMoveTo(dx, dy) {
   ]));
   // Release (the click's "mouse-up"): without it the player walks toward the point but never settles,
   // so it overshoots and yoyos over items. The opcode drifts between patches and a wrong one can
-  // disconnect: capture a manual ground click to get it, never infer it.
-  try { poe2.sendPacket(new Uint8Array([0x01, 0xBF, 0x01, 0x20, 0x00, 0x29, 0x09, 0x00])); } catch (e) {}
+  // disconnect: capture a manual ground click to get it, never infer it. Sent only after the move
+  // went out: the client never sends a release without its click.
+  if (ok !== false) {
+    try { poe2.sendPacket(new Uint8Array([0x01, 0xBF, 0x01, 0x20, 0x00, 0x29, 0x09, 0x00])); } catch (e) {}
+  }
   return ok;
 }
 
