@@ -249,7 +249,8 @@ function findSkillByName(skillName) {
   const skills = getActiveSkills();
   const searchLower = skillName.toLowerCase();
 
-  // Prefer the REAL hotbar cast (packet marker 0x85, slots 0-7) over meta / weapon-set / mirage-
+  // Hotbar skills carry packet marker 0x86 on 1.0 (0x85 before); see isHotbar below.
+  // Prefer the REAL hotbar cast (hotbar marker, slots 0-7) over meta / weapon-set / mirage-
   // SOCKETED duplicates (marker 0x80, slot 128). Socketing a gem (e.g. Ice Shot) into Mirage
   // Deadeye adds duplicate same-name skills that sort BEFORE the hotbar one; their 0x80 packet
   // casts nothing, so a plain first-match grabbed the dead copy and the bot "stopped attacking".
@@ -264,9 +265,10 @@ function findSkillByName(skillName) {
   // shared by differently-named 0x85 skills is a granted-copy container. No skill-name patterns -> any future minion
   // type is handled the same way.
   const key = s => s.weaponSet + ':' + s.skillSlot;
-  const slotNames = new Map();   // "ws:slot" -> Set of distinct 0x85 skill names bound there
+  const isHotbar = s => s.packetBytes && (s.packetBytes[0] === 0x86 || s.packetBytes[0] === 0x85);
+  const slotNames = new Map();   // "ws:slot" -> Set of distinct hotbar skill names bound there
   for (const s of skills) {
-    if (!(s.packetBytes && s.packetBytes[0] === 0x85)) continue;
+    if (!isHotbar(s)) continue;
     const k = key(s);
     if (!slotNames.has(k)) slotNames.set(k, new Set());
     slotNames.get(k).add((s.skillName || s.resolvedName || '').toLowerCase());
@@ -280,7 +282,6 @@ function findSkillByName(skillName) {
     const nm = (s.skillName || s.resolvedName || '').toLowerCase();
     if (nm.startsWith('meta') || nm.includes('mirage') || nm.endsWith('spawn')) minionSlots.add(key(s));
   }
-  const isHotbar = s => s.packetBytes && s.packetBytes[0] === 0x85;
   const ownsSlotAlone = s => isHotbar(s) && (slotNames.get(key(s)) || { size: 0 }).size === 1;   // clean bar bind (name-free)
   const notMinionCopy = s => isHotbar(s) && !minionSlots.has(key(s));                             // shared-slot skill not on a minion's slot
   const pick = (arr) => arr.find(ownsSlotAlone) || arr.find(notMinionCopy) || arr.find(isHotbar) || arr[0] || null;
