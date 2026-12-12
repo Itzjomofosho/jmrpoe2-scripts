@@ -1713,6 +1713,11 @@ function drawInspectUI() {
   ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Filter the console by [SkillFinder]. Runs only on click (no per-frame cost).");
 }
 
+// The game's placeholder entries (UnusablePlayer / DoNothing) are not castable skills.
+function isPlaceholderSkill(skill) {
+  return skill.skillName === 'Unusable' || skill.skillName === 'DoNothing';
+}
+
 function drawAddSkillUI() {
   const activeSkills = getActiveSkills();
   
@@ -1730,13 +1735,17 @@ function drawAddSkillUI() {
     ImGui.inputText("##searchskill", searchSkillName);
     
     ImGui.separator();
-    ImGui.textColored([0.5, 1.0, 1.0, 1.0], `Found ${activeSkills.length} active skills:`);
+    ImGui.textColored([0.5, 1.0, 1.0, 1.0], `Found ${activeSkills.filter(s => !isPlaceholderSkill(s)).length} active skills:`);
     
     ImGui.beginChild("ActiveSkillsList", {x: 0, y: 200}, true);
     
     const search = searchSkillName.value.toLowerCase();
     let idx = 0;
     for (const skill of activeSkills) {
+      if (isPlaceholderSkill(skill)) {
+        idx++;
+        continue;
+      }
       // Build display name - use skillName if available, then resolvedName, then TypeID
       const displayName = skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
       
