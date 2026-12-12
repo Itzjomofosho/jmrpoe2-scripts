@@ -526,11 +526,9 @@ function buildDirectionalPacket(packetBytes, deltaX, deltaY) {
   return new Uint8Array([
     0x01, 0xB7, 0x01,
     packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3],
-    // 0.5.5: byte[8] is 0x01 for a DIRECTIONAL cast (was 0x00). Captured live from a manual
-    // WhirlingSlash press: 01 A5 01 85 00 00 40 04 01 FF 00 FF FF FF F0 00 00 00 0D
-    // (skill bytes 85 00 00 40, dx=-16, dy=+13). buildTargetPacket uses 04 00 FF 08 --
-    // byte[8] AND byte[10] both vary by cast form, so do NOT unify them.
-    0x04, 0x01, 0xFF, 0x00,
+    // byte[8] drifts between patches (0x00 on 1.0), and byte[10] differs by cast form
+    // (buildTargetPacket uses 04 00 FF 08), so do NOT unify them.
+    0x04, 0x00, 0xFF, 0x00,
     ...xBytes,
     ...yBytes
   ]);
