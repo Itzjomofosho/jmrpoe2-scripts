@@ -57,6 +57,10 @@ let cachedHealthFlaskFrame = -1;
 let cachedManaFlaskActive = null;
 let cachedManaFlaskFrame = -1;
 
+let cachedCrossbowAmmo = null;
+let cachedCrossbowAmmoFrame = -1;
+const BASIC_ATTACK_TYPE_ID = 0xB188;  // MeleeCrossbow: the crossbow's default attack, which basic bolts fire
+
 // Diagnostics
 let lastDiagnosticFrame = 0;
 const DIAGNOSTIC_INTERVAL = 300;  // Log every 300 frames (~5 seconds at 60fps)
@@ -329,6 +333,49 @@ export const POE2Cache = {
   },
   
   /**
+   * Player's crossbow ammo (cached per frame), from the game's own ammo manager. Ammo is not a buff.
+   * Returns { loaded, all } or null when the player has no crossbow ammo skills. Each entry is
+   * { name, ammoSkill, bolts, maxBolts, loaded }: name is "Basic" for plain bolts, else the skill the
+   * ammo fires (e.g. "FragmentationRounds"); ammoSkill is the load skill; `loaded` is the entry in the
+   * crossbow (or null).
+   */
+  getCrossbowAmmo() {
+    if (cachedCrossbowAmmoFrame === frameCounter) return cachedCrossbowAmmo;
+    cachedCrossbowAmmoFrame = frameCounter;
+    cachedCrossbowAmmo = null;
+    const player = this.getLocalPlayer();
+    if (!player || !player.address || typeof poe2.getCrossbowAmmo !== 'function') return null;
+    let state = null;
+    try { state = poe2.getCrossbowAmmo(player.address); } catch (e) { return null; }
+    if (!state || !state.ammo) return null;
+    const skills = player.activeSkills || [];
+    const nameOf = s => (s && (s.skillName || s.resolvedName)) || '?';
+    const all = state.ammo.map(a => {
+      const fire = skills.find(s => s.skillPtr === a.fireSkill);
+      return {
+        name: fire && fire.typeId === BASIC_ATTACK_TYPE_ID ? 'Basic' : nameOf(fire),
+        ammoSkill: nameOf(skills.find(s => s.skillPtr === a.ammoSkill)),
+        bolts: a.bolts,
+        maxBolts: a.maxBolts,
+        loaded: a.loaded,
+      };
+    });
+    cachedCrossbowAmmo = { loaded: all.find(a => a.loaded) || null, all };
+    return cachedCrossbowAmmo;
+  },
+
+  /**
+   * True when the loaded crossbow ammo's name or load skill contains `namePart` (case-insensitive),
+   * e.g. "Fragmentation", "Permafrost", "Basic".
+   */
+  isCrossbowAmmoLoaded(namePart) {
+    const ammo = this.getCrossbowAmmo();
+    const t = String(namePart || '').trim().toLowerCase();
+    if (!ammo || !ammo.loaded || !t) return false;
+    return ammo.loaded.name.toLowerCase().includes(t) || ammo.loaded.ammoSkill.toLowerCase().includes(t);
+  },
+
+  /**
    * Get player health percentage (cached per frame)
    */
   getHealthPercent() {
@@ -372,6 +419,7 @@ export const POE2Cache = {
     cachedSharedFrame = -1;
     cachedHealthFlaskFrame = -1;
     cachedManaFlaskFrame = -1;
+    cachedCrossbowAmmoFrame = -1;
 
     // Also null the cached data to help GC
     cachedPlayer = null;
@@ -379,6 +427,7 @@ export const POE2Cache = {
     cachedShared = null;
     cachedHealthFlaskActive = null;
     cachedManaFlaskActive = null;
+    cachedCrossbowAmmo = null;
     
     console.log(`[POE2Cache] All caches invalidated`);
   },

@@ -6,6 +6,9 @@
  * To find a buff's name: enable this plugin, use the skill, then copy the name from
  * "Seen on you". Buffs that last only a moment stay in that list.
  *
+ * Crossbow ammo is not a buff: it is shown under "On you now" with the bolts left of each type, the
+ * loaded one marked. Those names go in the rotation's "Crossbow ammo loaded is" condition.
+ *
  * Changes are logged to the console ([BUFFS]) and, with "Write log file" on, to
  * jmr-poe2/logs/buff_viewer.log. Disabled by default: enable buff_viewer in the Plugin Browser.
  */
@@ -46,6 +49,8 @@ const seenOnMonsters = new Map();   // name -> { type, count, lastSeen, onWho }
 // What the window draws: the last update, so drawing never reads the game.
 let viewPlayer = null;              // { line, buffs: [{ b, text }] }
 let viewMonsters = [];
+let viewAmmo = null;                // POE2Cache.getCrossbowAmmo() result, null = no crossbow ammo
+let lastLoadedAmmo = null;          // name of the loaded ammo last logged
 
 let fileHeaderWritten = false;
 let fileError = '';
@@ -174,6 +179,7 @@ function resetAreaState() {
   playerPrev = null;
   monsterPrev.clear();
   viewMonsters = [];
+  lastLoadedAmmo = null;
 }
 
 function sameNames(a, b) {
@@ -214,9 +220,23 @@ function update() {
   if (now - lastMonsterAt >= MONSTER_UPDATE_MS) {
     lastMonsterAt = now;
     updateMonsters(player, now);
+    updateAmmo();
     viewPlayer = { line: playerLine(player), buffs: [...cur.values()].map(b => ({ b, text: fmtBuff(b, sourceNames) })) };
   }
   flushFile(now);
+}
+
+function fmtAmmo(a) {
+  return `${a.name} ${a.bolts}/${a.maxBolts} bolts (load skill ${a.ammoSkill})`;
+}
+
+// Logged when the loaded ammo changes, with the bolts left of every type.
+function updateAmmo() {
+  viewAmmo = POE2Cache.getCrossbowAmmo();
+  const loaded = viewAmmo && viewAmmo.loaded ? viewAmmo.loaded.name : null;
+  if (loaded === lastLoadedAmmo) return;
+  lastLoadedAmmo = loaded;
+  if (viewAmmo) logLine(`AMMO loaded: ${loaded || '(none)'} | ${viewAmmo.all.map(fmtAmmo).join(', ')}`);
 }
 
 function updateMonsters(player, now) {
@@ -265,6 +285,16 @@ function drawBuffs(list, id) {
   });
 }
 
+function drawAmmo(ammo) {
+  ImGui.textDisabled("Crossbow ammo (for the rotation's 'Crossbow ammo loaded is' condition):");
+  ammo.all.forEach((a, i) => {
+    if (ImGui.smallButton(`copy##ammo${i}`)) ImGui.setClipboardText(a.name);
+    ImGui.sameLine();
+    const text = (a.loaded ? 'LOADED  ' : '        ') + fmtAmmo(a);
+    ImGui.textColored(a.loaded ? [1.0, 0.85, 0.3, 1.0] : [0.75, 0.75, 0.75, 1.0], esc(text));
+  });
+}
+
 // Slider changes apply at once and are saved to settings.json when the slider is released.
 function sliderSetting(label, key, min, max) {
   ui[key].value = currentSettings[key];
@@ -298,6 +328,7 @@ function onDrawUI() {
     } else {
       ImGui.textDisabled('Waiting for player...');
     }
+    if (viewAmmo) drawAmmo(viewAmmo);
   }
   if (ImGui.collapsingHeader('Seen on you', null, ImGui.TreeNodeFlags.DefaultOpen)) {
     drawSeen(seenOnPlayer, 'sp', now);

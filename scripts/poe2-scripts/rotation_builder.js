@@ -134,6 +134,11 @@ const CONDITION_TYPES = [
   { id: 'player_rage_pct', label: 'Player Rage %', unit: '%' },
   { id: 'player_has_buff', label: 'Player has buff', unit: 'buff_name' },
   { id: 'player_missing_buff', label: 'Player missing buff', unit: 'buff_name' },
+  // Crossbow ammo by name (part of it is enough): the fire skill or load skill name, e.g. "Fragmentation",
+  // "Permafrost", or "Basic" for plain bolts. The Buff Viewer shows the names and what is loaded.
+  { id: 'crossbow_ammo_loaded', label: 'Crossbow ammo loaded is (name)', unit: 'buff_name' },
+  { id: 'crossbow_ammo_not_loaded', label: 'Crossbow ammo loaded is NOT (name)', unit: 'buff_name' },
+  { id: 'crossbow_bolts', label: 'Crossbow bolts left (loaded ammo)', unit: 'count' },
   { id: 'monster_cullable', label: 'Monster is cullable', unit: 'bool' },
   { id: 'monster_stunnable', label: 'Monster is stunnable (stagger)', unit: 'bool' },
   // Throttle: only fire this skill if at least N ms have passed since it last fired (per-skill timer).
@@ -801,6 +806,16 @@ function evaluateCondition(condition, player, target, distance, skill, now) {
     case 'player_missing_buff':
       if (!player || !player.buffs) return true;  // No buffs = missing
       return !player.buffs.some(b => b.name && b.name.includes(stringValue || ''));
+    case 'crossbow_ammo_loaded':
+      return POE2Cache.isCrossbowAmmoLoaded(stringValue);
+    case 'crossbow_ammo_not_loaded':
+      return !POE2Cache.isCrossbowAmmoLoaded(stringValue);
+    case 'crossbow_bolts': {
+      const ammo = POE2Cache.getCrossbowAmmo();
+      if (!ammo || !ammo.loaded) return false;
+      actual = ammo.loaded.bolts;
+      break;
+    }
     case 'monster_cullable': {
       if (!target || !target.healthMax || target.healthMax === 0) return false;
       const hpFrac = target.healthCurrent / target.healthMax;
@@ -1523,6 +1538,10 @@ function drawRotationList() {
           condDisplay = `   IF monsters ${cond.operator} ${cond.value} within ${cond.radius || 30}`;
         } else if (cond.type === 'nearby_deployable_count') {
           condDisplay = `   IF "${cond.stringValue}" ${cond.operator} ${cond.value} within ${cond.radius || 60}`;
+        } else if (cond.type === 'crossbow_ammo_loaded') {
+          condDisplay = `   IF crossbow ammo loaded is "${cond.stringValue}"`;
+        } else if (cond.type === 'crossbow_ammo_not_loaded') {
+          condDisplay = `   IF crossbow ammo loaded is NOT "${cond.stringValue}"`;
         } else if (condType?.unit === 'bool') {
           condDisplay = `   IF ${label}`;
         } else {
