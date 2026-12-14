@@ -1,37 +1,123 @@
-# JMR POE2 Scripts
+# jmrpoe2-scripts
 
-JavaScript plugins and settings for the JMR POE2 Modding Framework.
+The JavaScript plugins for JMR PoE2, a Path of Exile 2 overlay: ESP, flask and loot helpers, a skill rotation
+builder, stash tools and an automatic mapper. They run inside the `jmrpoe2` engine, which is a separate private
+repository. Without the engine they do nothing.
 
-## Contents
+Automation is against the game's terms of service and can cost you the account. Use it at your own risk.
 
-- **settings.json** - Framework configuration
-- **scripts/** - JavaScript plugins
-  - **poe2-scripts/** - POE2-specific plugins
-    - `chicken.js` - Auto-disconnect on low health
-    - `entity_explorer.js` - Browse and inspect entities
-    - `entity_actions.js` - Target entities with move/attack
-    - `entity_radar.js` - Simple entity radar
-    - And more...
-  - **examples/** - Example scripts for learning
+## Install and update
 
-## Installation
+Press **Update Scripts** in the JMR loader. It needs [Git](https://git-scm.com/) installed. It downloads `main` and
+copies everything under `scripts/` into the `scripts\` folder next to the loader:
 
-1. Copy these files to your `build/Release` directory where `game_modding_framework.dll` is located
-2. Structure should be:
-   ```
-   build/Release/
-     ├── game_modding_framework.dll
-     ├── settings.json
-     └── scripts/
-         └── poe2-scripts/
-             └── [all .js files]
-   ```
+- A file that differs from this repo is overwritten, so keep your own changes in your own plugin folder.
+- A file this repo used to ship and no longer does is deleted.
+- Files that never came from this repo, such as your community plugins, are left alone.
+- Settings, rotations and loot filters live in `data\` and are not touched.
 
-## Usage
+To install by hand, copy the `scripts\` folder next to `jmrpoe2.dll`.
 
-Scripts are automatically loaded by the framework. Enable/disable plugins via the Plugin Browser (F12).
+## Keys
 
-## Main Framework Repository
+| Key | Does |
+|---|---|
+| **F12** | Shows or hides all plugin windows, including the Plugin Browser where you turn plugins on and off |
+| **End** | Reloads all scripts |
+| **Home** | Opens the console |
+| **F7** | Starts and stops the mapper (change it in the mapper's window) |
+| **F9** | Takes the nearest portal (change it in Portal Taker's window) |
 
-This is a companion repository to [jmrpoe2](https://github.com/Itzjomofosho/jmrpoe2) which contains the C++ framework source code.
+## Plugins
 
+"On" means on by default. After that, the Plugin Browser remembers your choice.
+
+| Plugin | On | What it does |
+|---|---|---|
+| `chicken` | yes | Uses life and mana flasks below a threshold. Can also disconnect at low life (off until you enable it) |
+| `esp` | yes | Draws health bars, circles and names on monsters, players, chests and dangerous ground |
+| `portal_taker` | yes | A button and a hotkey that take the nearest portal |
+| `entity_actions` | | Auto-attack, quick actions and the skill rotation builder |
+| `pickit` | | Picks up items that match your filter rules |
+| `opener` | | Opens chests, shrines and doors nearby. Strongboxes are a separate switch |
+| `mapper` | | Runs maps by itself. Needs `entity_actions` for fighting, `pickit` and `opener` for loot |
+| `stash_sorter` | | Moves items from your bag into stash tabs by rule |
+| `inventory_viewer` | | Lists what is in your bag and stash, with mods |
+| `buff_viewer` | | Shows buff names on you and on monsters, for use in rotation conditions |
+| `atlas_explorer` | | Information about atlas nodes |
+| `map_content` | | Tracks a map's content and what is finished |
+| `entity_explorer` | | Developer tool: browse every entity and its data |
+| `bindings_test` | | Developer tool: map markers and objectives as the engine reads them |
+
+The radar and the zoom are part of the engine, not of this repo.
+
+## Where your data is
+
+Everything is under the folder that holds `jmrpoe2.dll`:
+
+| Path | What |
+|---|---|
+| `data\settings.json` | Plugin settings, one set per character |
+| `data\poe2-scripts\` | Rotations (`rotations_v2.json`), loot filters (`pickit_filters.json`), the mapper's log and saved state |
+| `data\stash_sorter.json` | Stash sorter rules |
+| `settings.json` | Engine settings, and which plugins are on |
+| `logs\JmrD2R_full.txt` | Everything from the last session, engine and scripts. Attach this to a bug report |
+
+## Write your own plugin
+
+Make a folder in `scripts\poe2-scripts\CommunityScripts\` with a `main.js`, then press **End**. It shows up in the
+Plugin Browser as a community plugin, and updates never touch it.
+
+```js
+const plugin = {
+  onDrawUI() {                       // every frame while the UI is shown (F12)
+    ImGui.begin('My Plugin');
+    ImGui.text('Hello');
+    ImGui.end();
+  },
+};
+
+export default { name: 'my_plugin', author: 'You', description: 'What it does', plugin };
+```
+
+| Callback | When it runs |
+|---|---|
+| `onEnable()` / `onDisable()` | The plugin is turned on or off |
+| `onTick()` | Every frame, before drawing |
+| `onDraw()` | Every frame, even with the UI hidden. For overlays |
+| `onDrawUI()` | Every frame while the UI is shown. For windows |
+
+Game data comes from `POE2Cache` (import it from `../../poe2_cache.js`), which reads each thing once per frame for all
+plugins. The engine's full API is described in the `sdk\*.d.ts` files next to the loader. `ImGui`, `Plugins`, `fs` and
+`POE2` are globals, so they need no import.
+
+`CommunityScripts/ExamplePlugin/main.js` is a complete example. Read the "Hard constraints" section of
+[CLAUDE.md](CLAUDE.md) before you send packets or read memory: mistakes there disconnect or crash the game.
+
+## What is in this repo
+
+Everything under `scripts/` is shipped to users. Documentation stays outside it.
+
+| Path | What |
+|---|---|
+| `scripts/poe2-scripts/main.js` | Entry point: registers the plugins above and finds community plugins |
+| `scripts/poe2-scripts/<plugin>.js` | One file per plugin. The file name is the plugin's, except `atlas_plugin.js` (`atlas_explorer`) |
+| `poe2_cache.js` | Game data read once per frame and shared; also decides which plugin may move or interact |
+| `Settings.js` | Settings per character |
+| `movement.js`, `inventory.js`, `ui_tree.js` | Movement packets; bag and stash; reading the game's UI tree |
+| `rotation_builder.js` | The rotation builder inside `entity_actions`, and the skill packets every plugin uses |
+| `auto_dodge_core.js` | Dodging, used by the mapper |
+| `navigator.js`, `movement_intents.js`, `movement_broker.js`, `route_policy.js`, `visited_trail.js`, `targets_db.js`, `map_audit.js` | Parts of the mapper: where to go, who may move, routes, walked ground, boss arenas, the map log |
+| `game_stats.json` | Stat names for `entity_explorer`. Older than game version 1.0 |
+| `action_test.js` | Old packet test plugin, not registered |
+| [docs/reuse.md](docs/reuse.md) | Where each shared piece lives and what to call |
+| [CLAUDE.md](CLAUDE.md) | The rules for changing anything here, for people and for AI agents |
+
+## Contributing
+
+Read [CLAUDE.md](CLAUDE.md) first. In short: test in game before you push, because `main` is what users download.
+
+```
+node --check scripts/poe2-scripts/<file>.js          # every file you changed
+node scripts/poe2-scripts/route_policy.test.mjs      # the mapper's route tests
+```
