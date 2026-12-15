@@ -49,8 +49,9 @@ something has to be written, that is engine work.
 drops the connection. No large loops over `Memory.*` or `readMemory`: each read is slow. Anything that needs many
 reads, or a search, belongs in the engine as a binding.
 
-**Escape `%` in text you did not write yourself.** `ImGui.text`, `textColored`, `textDisabled`, `textWrapped` and
-`setItemTooltip` treat it as a format code, so "14% increased" prints garbage. Use `s.replace(/%/g, '%%')`.
+**Escape `%` in text you did not write yourself.** `ImGui.text`, `textColored`, `textDisabled`, `textWrapped`,
+`bulletText`, `labelText`, `setTooltip` and `setItemTooltip` treat it as a format code: "14% increased" prints garbage,
+and a stray `%s` reads a bad pointer and can crash the game. Use `s.replace(/%/g, '%%')`.
 
 ## Performance
 
@@ -74,7 +75,9 @@ owner token. Nothing else calls the walkers or sends movement. Dodge comes first
 committed walks, utility and exploring.
 
 **One thing interacts at a time.** The game has a single action slot, and a new pickup or open packet cancels the one
-in flight. Take `POE2Cache.claimInteraction` before you send, and respect a claim and `isMovementLocked()`.
+in flight. New code takes `POE2Cache.claimInteraction` before it sends, and respects a claim and `isMovementLocked()`.
+Today only `pickit` and `opener` take a claim; the mapper, `entity_actions` and `portal_taker` send without one. Do not
+retrofit them unless asked.
 
 **Commit to one target** until it is done, gone or proven unreachable. Do not re-pick the nearest every tick. Blacklist
 a target only for time in which this code was really in control: if a dodge or another plugin took over, pause the timer.
