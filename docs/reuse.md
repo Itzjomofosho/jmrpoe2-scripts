@@ -25,7 +25,7 @@ call. A new shared piece adds its row here in the same commit. Files are in `scr
 | Item filter | `pickit.js` | `matchesFilterRules`, `getItemData` | a second rule matcher |
 | Boss arena position | `targets_db.js` | `matchBossArenaTiles()`; add a map to `TARGETS_DB` | a pattern list in the mapper |
 | UI tree | `ui_tree.js` | `uiRoot`, `uiChildren`, `uiText`, `uiVisible` | raw offsets in a plugin |
-| Stat names | engine | `poe2.getStatNames()` | a stat number, `game_stats.json` |
+| Stat names | engine | `poe2.getStatNames()`, once: about 30,000 strings; `[]` until the table can be read | a stat number, `game_stats.json` |
 
 ## Paths and sight
 
