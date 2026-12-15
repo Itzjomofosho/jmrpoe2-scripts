@@ -35,24 +35,24 @@ Portal Taker has no hotkey until you set one in its window.
 ## Plugins
 
 All plugins live in one window, **POE2 Suite**, which is the only plugin the engine sees. "On" means on by default.
-After that, the suite remembers your choice per character.
+After that, the suite remembers your choice.
 
 | Plugin | On | What it does |
 |---|---|---|
 | `chicken` | yes | Uses life and mana flasks below a threshold. Can also disconnect at low life (off until you enable it) |
 | `esp` | yes | Draws health bars, circles and names on monsters, players, chests and dangerous ground |
 | `portal_taker` | yes | A button and a hotkey that take the nearest portal |
-| `hover_inspector` | yes | Details about the item or monster under the cursor |
+| `hover_inspector` | yes | A card for the item under the cursor: price, affixes, unique and waystone checks |
 | `entity_actions` | | Auto-attack, quick actions and the skill rotation builder |
 | `pickit` | | Picks up items that match your filter rules |
 | `opener` | | Opens chests, shrines and doors nearby. Strongboxes are a separate switch |
 | `mapper` | | Runs maps by itself. Needs `entity_actions` for fighting, `pickit` and `opener` for loot |
 | `quest_automator` | | Runs the campaign by itself, Acts 1 to 6: quests, NPCs, bosses and travel |
-| `party_follower` | | Follows a party member and keeps buffs up |
-| `passive_tree_planner` | | Plans and checks passive tree allocation |
-| `runecraft_helper` | | Help with runecrafting |
-| `sekhema_helper` | | Help inside the Trial of the Sekhemas |
-| `chaos_trial_helper` | | Help inside the Trial of Chaos |
+| `party_follower` | | Follows the party leader, also through portals, and keeps aura buffs up |
+| `passive_tree_planner` | | Reads a PoB2 tree link and shows what to allocate; browses the character and atlas trees |
+| `runecraft_helper` | | Prices runeshape combinations; a searchable list of socketable augments |
+| `sekhema_helper` | | Trial of the Sekhemas: route planner, honour guard and vault solver |
+| `chaos_trial_helper` | | Trial of Chaos: tracker, risk scorer and room solver |
 | `stash_sorter` | | Moves items from your bag into stash tabs by rule |
 | `inventory_viewer` | | Lists what is in your bag and stash, with mods |
 | `buff_viewer` | | Shows buff names on you and on monsters, for use in rotation conditions |
