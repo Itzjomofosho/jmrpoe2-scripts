@@ -14,7 +14,7 @@ call. A new shared piece adds its row here in the same commit. Files are in `scr
 | Flask running | `POE2Cache` | `isHealthFlaskActive()`, `isManaFlaskActive()` | search the buffs again |
 | Crossbow ammo | `POE2Cache` | `getCrossbowAmmo()`, `isCrossbowAmmoLoaded(part)` | look for it in the buffs: ammo is not a buff |
 | Area changed | `POE2Cache` | `getAreaChangeCount()`: compare with the last value | compare area names |
-| Who may interact | `POE2Cache` | `claimInteraction(source, id, ms)`, `interactionClaim()`, `releaseInteraction(source)` | send a pickup or open packet without a claim |
+| Who may interact | `POE2Cache` | `claimInteraction(source, id, ms)`, `interactionClaim()`, `releaseInteraction(source)` | send a pickup or open packet without a claim in new code (only `pickit` and `opener` take one today) |
 | Who may walk, between plugins | `POE2Cache` | `requestMovementLock(source, ms)`, `isMovementLocked()` | walk while another plugin holds it |
 | Settings | `Settings.js` | `get(plugin, defaults)`, `set(plugin, key, value)`, `setMultiple(plugin, values)` | a settings file of your own |
 | Movement packets | `movement.js` | `sendMoveGridDir(dx, dy)`, `stopMovement()`, `sendBotMoveTo(dx, dy)` | build a move packet elsewhere |
