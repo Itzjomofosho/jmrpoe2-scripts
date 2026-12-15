@@ -110,7 +110,8 @@ Everything under `scripts/` is shipped to users. Documentation stays outside it.
 | `navigator.js`, `movement_intents.js`, `movement_broker.js`, `route_policy.js`, `visited_trail.js`, `targets_db.js`, `map_audit.js` | Parts of the mapper: where to go, who may move, routes, walked ground, boss arenas, the map log |
 | `game_stats.json` | Stat names for `entity_explorer`. Older than game version 1.0 |
 | `action_test.js` | Old packet test plugin, not registered |
-| `scripts/package.json` | Tells Node and editors that these files are ES modules. Shipped like everything under `scripts/` |
+| `scripts/poe2-scripts/package.json` | **The engine needs this.** It loads a folder only if this file is there, and starts the file named in `entry` (`main.js`). Do not delete or rename it |
+| `scripts/package.json` | A copy one level up, for Node and editors. The engine does not read it |
 | `settings.json` (repo root) | An old sample of engine settings. Nothing reads it from here |
 | [docs/reuse.md](docs/reuse.md) | Where each shared piece lives and what to call |
 | [CLAUDE.md](CLAUDE.md) | The rules for changing anything here, for people and for AI agents |

@@ -50,17 +50,20 @@ drops the connection. No large loops over `Memory.*` or `readMemory`: each read 
 reads, or a search, belongs in the engine as a binding.
 
 **Escape `%` in text you did not write yourself.** `ImGui.text`, `textColored`, `textDisabled`, `textWrapped`,
-`bulletText`, `labelText`, `setTooltip` and `setItemTooltip` treat it as a format code: "14% increased" prints garbage,
-and a stray `%s` reads a bad pointer and can crash the game. Use `s.replace(/%/g, '%%')`.
+`bulletText`, `labelText`, `setTooltip`, `setItemTooltip`, `logText` and `treeNode` with a text argument treat it as a
+format code: "14% increased" prints garbage, and a stray `%s` reads a bad pointer and can crash the game. Use
+`s.replace(/%/g, '%%')`.
 
 ## Performance
 
 Everything runs every frame, and the bot's logic mostly runs inside `onDraw`.
 
 - **Read through `POE2Cache`**, never straight from `poe2.getEntities()` in per-frame code. Only `main.js` calls
-  `beginFrame()`. A new option that changes what `getEntities` returns must be part of its cache key.
+  `beginFrame()`. A new option that changes what `getEntities` returns must be part of its cache key. The mapper's
+  targeted scans (`nameContains`, far and boss queries) call `poe2.getEntities` directly on a throttle; leave them.
+  `POE2Cache.getEntities` keeps one result per frame, so two different queries in the same frame each scan.
 - **Ask for as little as you need**: `getSharedEntities()` for nearby things, then a distance, a type, `lightweight`.
-  `getEntities` returns at most the 128 nearest. `getAllEntities` has no limit and is slow: throttle it.
+  `getEntities` returns at most 128: the player, checkpoints, then the nearest. `getAllEntities` has no limit and is slow: throttle it.
 - **Start the throttle when the scan starts, not when it succeeds.** If it only restarts on success, every failed scan
   runs again on the next frame, and that happens in the biggest packs.
 - **Cheap checks first.** Sort, then run line-of-fire down the list until one passes.
@@ -93,7 +96,8 @@ one breaks the normal path sooner or later. Add one when a real case needs it.
 other source, find the element by name or type, not by its position in the tree.
 
 **Look things up by name, not number.** Row numbers move with patches. That covers stat ids (use
-`poe2.getStatNames()`; `game_stats.json` is out of date), icons and map ids.
+`poe2.getStatNames()`: about 30,000 strings, so call it once and keep the array; it is `[]` until the table can be
+read. `game_stats.json` is out of date), icons and map ids.
 
 **Expect nothing during loading.** `getLocalPlayer()` is null between areas, and entity lists can be empty for a frame.
 
