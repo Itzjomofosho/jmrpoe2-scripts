@@ -1,128 +1,289 @@
-/**
- * Entity Explorer - Advanced Entity Browser
- *
- * Browse all entities in the area with advanced filtering, sorting, and detailed component inspection.
- */
+import { POE2Cache, poe2, extractEntityModStrings, entityHasWorldItem } from './poe2_cache.js';
+import { readActorChannelState, readActorFreezeBuildup, isInGameMemorySafe, isUserPtr } from './core/offsets.js';
+import { getBuffDisplayName } from './generated/poe2_buff_catalog.js';
+import { resolveUniqueByArtKey } from './generated/poe2_uniques_index.js';
+import { classifyMonsterAffix, MONSTER_AFFIX_TIERS } from './core/poe2_intel_catalogs.js';
+import {
+  PALETTE,
+  escImGui,
+  rawDrawText,
+  withTheme,
+  withWindow,
+  withChild,
+  withTable,
+  withAccordion,
+  withCard,
+  dockButton,
+  statusBadge,
+  uiButton,
+  uiSearchBox,
+  uiKpiStrip,
+  uiChipGroup,
+  uiSortableTableHeader,
+  uiHelpMarker,
+  uiEmptyState,
+  gradientDivider,
+  gradientHeaderBar,
+  infoCard,
+  clampWindowToViewport,
+  getEffectiveAvailWidth,
+  safeSelectable,
+  setStandaloneWindowHints,
+  pushToast,
+} from './core/imgui_theme.js';
+import {
+  isEmbeddedWindowMode,
+  hasSuiteModule,
+  isSuiteModuleEnabled,
+  onSessionReset,
+} from './core/unified_menu_host.js';
 
-const poe2 = new POE2();
+const PLUGIN_NAME = 'entity_explorer';
 
-// Stat names lookup (loaded from game_stats.json)
+const LOS_THROTTLE_MS = 3000;
+const LOS_CACHE_MAX = 600;
+const MAX_LOS_PROBES_PER_TICK = 8;
+const PLAYER_MOVE_INVALIDATE_DIST = 2.0;
+const ENTITY_REFRESH_MS = 200;
+const DETAIL_REFRESH_MS = 250;
+const MAX_TABLE_ROWS = 150;
+
+const _losCache = new Map();
+let _losCacheAreaKey = '';
+let _losLastPlayerX = NaN;
+let _losLastPlayerY = NaN;
+
 let statNames = {};
+let statNamesCount = 0;
 let statNamesLoaded = false;
+let _statLoadRequested = false;
+let _statLoadAttemptAt = 0;
+const STAT_LOAD_RETRY_MS = 5000;
 
-// Load stat names from JSON file
-function loadStatNames() {
-  if (statNamesLoaded) return;
-  
+function getRawApi() {
+  return POE2Cache.getRawPOE2() || poe2;
+}
+
+function tryLoadStatNamesInTick(now) {
+  if (statNamesLoaded || !_statLoadRequested) return;
+  if (now >= _statLoadAttemptAt && now - _statLoadAttemptAt < STAT_LOAD_RETRY_MS) return;
+  _statLoadAttemptAt = now;
+
   try {
-    const jsonPath = './game_stats.json';
-    const content = fs.readFile(jsonPath);
-    if (content) {
-      statNames = JSON.parse(content);
-      statNamesLoaded = true;
-      console.log(`[EntityExplorer] Loaded ${Object.keys(statNames).length} stat names`);
+    if (typeof POE2Cache.getStatNames === 'function') {
+      const shared = POE2Cache.getStatNames();
+      if (shared && typeof shared === 'object') {
+        const sharedCount = Array.isArray(shared) ? shared.length : Object.keys(shared).length;
+        if (sharedCount > 0) {
+          statNamesCount = sharedCount;
+          statNamesLoaded = true;
+          return;
+        }
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const api = getRawApi();
+    if (api && typeof api.getStatNames === 'function') {
+      const native = api.getStatNames();
+      if (Array.isArray(native) && native.length > 0) {
+        const mapped = {};
+        let cnt = 0;
+        for (let i = 0; i < native.length; i++) {
+          if (native[i]) {
+            mapped[String(i)] = String(native[i]);
+            cnt++;
+          }
+        }
+        statNames = mapped;
+        statNamesCount = cnt;
+        statNamesLoaded = true;
+        return;
+      }
+      if (native && typeof native === 'object') {
+        const keysLen = Object.keys(native).length;
+        if (keysLen > 0) {
+          statNames = native;
+          statNamesCount = keysLen;
+          statNamesLoaded = true;
+          return;
+        }
+      }
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof fs !== 'undefined' && typeof fs.readFile === 'function') {
+      const content = fs.readFile('../../scripts/poe2-scripts/game_stats.json');
+      if (content) {
+        const parsed = JSON.parse(content);
+        if (parsed && typeof parsed === 'object') {
+          const keysLen = Object.keys(parsed).length;
+          if (keysLen > 0) {
+            statNames = parsed;
+            statNamesCount = keysLen;
+            statNamesLoaded = true;
+          }
+        }
+      }
     }
   } catch (e) {
-    console.log(`[EntityExplorer] Could not load stat names: ${e}`);
-    statNamesLoaded = true; // Don't try again
+    console.log(`[EntityExplorer] Could not load stat names (will retry): ${e}`);
   }
 }
 
-// Get stat name by index (or return index if not found)
 function getStatName(statIndex) {
-  if (statNames[statIndex]) {
-    return statNames[statIndex];
+  if (POE2Cache && typeof POE2Cache.getStatName === 'function') {
+    const live = POE2Cache.getStatName(statIndex);
+    if (live) return live;
+  }
+  const key = String(statIndex);
+  if (Object.prototype.hasOwnProperty.call(statNames, key) && statNames[key]) {
+    return statNames[key];
   }
   return `stat_${statIndex}`;
 }
 
-// State
 let entities = [];
 let selectedEntity = null;
-let sortColumn = 'distance';  // 'name', 'distance', 'type', 'health', 'rarity'
-let sortAscending = true;
+let selectedFullEntity = null;
+let selectedFullAddr = 0;
+let selectedFullAt = 0;
+let selectedLiveActor = null;
+let selectedLiveFreeze = null;
+let selectedComponents = null;
+let selectedComponentsAddr = 0;
+let lastEntityRefreshAt = 0;
+let _losPendingCount = 0;
+let enabled = false;
+let listDirty = true;
 let filterText = '';
-let showOnlyAlive = false;
-let showOnlyTargetable = false;
-let showOnlyItems = false;
-let showOnlyInLoS = false;  // Filter to show only entities in line of sight
-
-// Category filters
-const categoryFilters = {
-  'Monsters': true,
-  'Characters': true,
-  'Chests': true,
-  'Items': true,
-  'NPCs': true,
-  'Objects': true,
-  'Other': true
+let statFilterText = '';
+let _statListMemo = {
+  entity: null,
+  sq: '',
+  loaded: false,
+  itemRows: [],
+  buffRows: [],
 };
 
-// Extract category from metadata path or entity properties
-function getCategory(path, entity) {
-  if (path) {
-    const match = path.match(/Metadata\/([^\/]+)/);
+const quickFlags = {
+  alive: false,
+  targetable: false,
+  items: false,
+  los: false,
+  tiles: false,
+};
+
+const categoryFilters = {
+  Monsters: true,
+  Characters: true,
+  Chests: true,
+  Items: true,
+  NPCs: true,
+  Objects: true,
+  Other: true,
+};
+
+const QUICK_FILTER_CHIPS = [
+  { id: 'alive', label: 'Alive', tone: 'emerald', tooltip: 'Only show entities where isAlive is true.' },
+  { id: 'targetable', label: 'Targetable', tone: 'gold', tooltip: 'Only show targetable entities.' },
+  { id: 'items', label: 'Items Only', tone: 'violet', tooltip: 'Only show world items / rarity items.' },
+  {
+    id: 'los',
+    label: 'In LoS',
+    tone: 'amber',
+    tooltip: 'Filter to entities in Line of Sight (budgeted <=8 raycasts/tick).',
+  },
+  { id: 'tiles', label: 'Tile Entities', tone: 'cyan', tooltip: 'Include static tile/prop entities in scan.' },
+];
+
+const CATEGORY_CHIPS = [
+  { id: 'Monsters', label: 'Monsters', tone: 'crimson' },
+  { id: 'Characters', label: 'Characters', tone: 'emerald' },
+  { id: 'Chests', label: 'Chests', tone: 'gold' },
+  { id: 'Items', label: 'Items', tone: 'violet' },
+  { id: 'NPCs', label: 'NPCs', tone: 'cyan' },
+  { id: 'Objects', label: 'Objects', tone: 'info' },
+  { id: 'Other', label: 'Other', tone: 'muted' },
+];
+
+const CATEGORY_COLORS = Object.freeze({
+  Monsters: PALETTE.crimson,
+  Characters: PALETTE.emerald,
+  Chests: PALETTE.gold,
+  Items: PALETTE.violet,
+  NPCs: PALETTE.cyan,
+  Objects: PALETTE.textSecondary,
+  Other: PALETTE.textMuted,
+});
+
+const RARITIES = Object.freeze([
+  { name: 'Normal', color: PALETTE.textSecondary },
+  { name: 'Magic', color: PALETTE.cyan },
+  { name: 'Rare', color: PALETTE.gold },
+  { name: 'Unique', color: PALETTE.amber },
+]);
+
+const ENTITY_TYPE_TO_CAT = Object.freeze({
+  Player: 'Characters',
+  Monster: 'Monsters',
+  MonsterFriendly: 'Monsters',
+  Chest: 'Chests',
+  NPC: 'NPCs',
+  Npc: 'NPCs',
+  WorldItem: 'Items',
+  Item: 'Items',
+});
+
+function getCategory(pathStr, entity) {
+  if (pathStr) {
+    const match = pathStr.match(/Metadata\/([^/]+)/);
     if (match) {
-      const category = match[1];
-      if (category === 'Monsters') return 'Monsters';
-      if (category === 'Characters') return 'Characters';
-      if (category === 'Chests') return 'Chests';
-      if (category === 'Items') return 'Items';
-      if (category === 'NPC') return 'NPCs';
+      const cat = match[1];
+      if (cat === 'Monsters') return 'Monsters';
+      if (cat === 'Characters') return 'Characters';
+      if (cat === 'Chests') return 'Chests';
+      if (cat === 'Items') return 'Items';
+      if (cat === 'NPC') return 'NPCs';
       return 'Objects';
     }
   }
-
-  // Categorize by components if no path
   if (entity) {
-    if (entity.playerName) return 'Characters';
+    if (entity.entityType && Object.prototype.hasOwnProperty.call(ENTITY_TYPE_TO_CAT, entity.entityType)) {
+      return ENTITY_TYPE_TO_CAT[entity.entityType];
+    }
+    if (entity.playerName || entity.isLocalPlayer) return 'Characters';
     if (entity.chestIsOpened !== undefined) return 'Chests';
-    if (entity.healthMax > 0) return 'Monsters';
+    if (entityHasWorldItem(entity) || entity.worldItemBaseName) return 'Items';
+    if (entity.healthMax > 0 && !entity.isFriendly) return 'Monsters';
     if (entity.rarity !== undefined) return 'Items';
   }
-
   return 'Other';
 }
 
-// Get short name with priority for WorldItems: Unique Name > Stack+BaseName > BaseName
-function getShortName(path, entity) {
-  // Priority 1: Character name from Player component
-  if (entity && entity.playerName) {
-    return entity.playerName;
-  }
-
-  // Priority 2: WorldItem unique name (for unique items like "Zerphis Genesis")
-  if (entity && entity.worldItemUniqueName) {
-    return entity.worldItemUniqueName;
-  }
-
-  // Priority 3: WorldItem with stack size (e.g., "6x Exalted Orb")
+function getShortName(pathStr, entity) {
+  if (entity && entity.playerName) return entity.playerName;
+  if (entity && entity.worldItemUniqueName) return entity.worldItemUniqueName;
   if (entity && entity.worldItemBaseName) {
     if (entity.worldItemStackSize && entity.worldItemStackSize > 1) {
       return `${entity.worldItemStackSize}x ${entity.worldItemBaseName}`;
     }
     return entity.worldItemBaseName;
   }
-
-  // Priority 4: Render name from Render component
-  if (entity && entity.renderName) {
-    return entity.renderName;
+  if (entity && entity.renderName) return entity.renderName;
+  if (pathStr) {
+    const parts = pathStr.split('/');
+    return parts[parts.length - 1] || pathStr;
   }
-
-  // Priority 5: Short name from metadata path
-  if (path) {
-    const parts = path.split('/');
-    return parts[parts.length - 1] || path;
-  }
-
-  // Fallback
   if (entity && entity.chestIsOpened !== undefined) {
     return entity.chestIsStrongbox ? 'Strongbox' : 'Chest';
   }
-  return entity ? `Entity_${entity.address.toString(16).slice(-6)}` : '<unknown>';
+  const addrHex = entity && entity.address ? entity.address.toString(16).slice(-6) : String(entity?.id || '0');
+  return entity ? `Entity_${addrHex}` : '<unknown>';
 }
 
-// Get name source for display
 function getNameSource(entity) {
   if (!entity) return 'Unknown';
   if (entity.playerName) return 'Player Component';
@@ -133,735 +294,1361 @@ function getNameSource(entity) {
   return 'Generated';
 }
 
-// Calculate 2D distance
-function distance2D(x1, y1, x2, y2) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  return Math.sqrt(dx * dx + dy * dy);
-}
-
-// Get color for category
 function getCategoryColor(category) {
-  const colors = {
-    'Monsters': [1.0, 0.4, 0.4, 1.0],    // Red
-    'Characters': [0.4, 1.0, 0.4, 1.0],  // Green
-    'Chests': [1.0, 1.0, 0.4, 1.0],      // Yellow
-    'Items': [0.6, 0.4, 1.0, 1.0],       // Purple
-    'NPCs': [0.4, 0.8, 1.0, 1.0],        // Cyan
-    'Objects': [0.8, 0.8, 0.8, 1.0],     // Light gray
-    'Other': [0.5, 0.5, 0.5, 1.0]        // Gray
-  };
-  return colors[category] || colors['Other'];
+  return CATEGORY_COLORS[category] || PALETTE.textMuted;
 }
 
-// Get rarity name and color
 function getRarityInfo(rarity) {
-  const rarities = [
-    { name: 'Normal', color: [0.8, 0.8, 0.8, 1.0] },
-    { name: 'Magic', color: [0.4, 0.4, 1.0, 1.0] },
-    { name: 'Rare', color: [1.0, 1.0, 0.0, 1.0] },
-    { name: 'Unique', color: [1.0, 0.5, 0.0, 1.0] }
-  ];
-  return rarities[rarity] || rarities[0];
+  return RARITIES[rarity] || RARITIES[0];
 }
 
-// Update and process entities
-function updateEntities() {
+function copyTextSafe(text, title = 'Copied') {
   try {
-    const player = poe2.getLocalPlayer();
+    if (typeof ImGui !== 'undefined' && typeof ImGui.setClipboardText === 'function') {
+      ImGui.setClipboardText(String(text || ''));
+      pushToast(title, String(text || '').slice(0, 72), 'gold', 2.0);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function formatAddrHex(addr) {
+  return `0x${(Number(addr) || 0).toString(16).toUpperCase()}`;
+}
+
+function syncLosCachePosition(player) {
+  if (!player || !Number.isFinite(player.gridX) || !Number.isFinite(player.gridY)) return;
+  if (!Number.isFinite(_losLastPlayerX) || !Number.isFinite(_losLastPlayerY)) {
+    _losLastPlayerX = player.gridX;
+    _losLastPlayerY = player.gridY;
+    return;
+  }
+  if (Math.hypot(player.gridX - _losLastPlayerX, player.gridY - _losLastPlayerY) > PLAYER_MOVE_INVALIDATE_DIST) {
+    _losCache.clear();
+    _losLastPlayerX = player.gridX;
+    _losLastPlayerY = player.gridY;
+  }
+}
+
+function getCachedLoS(entity, now) {
+  const key = entity?.address || entity?.id || 0;
+  if (!key) return null;
+  const cached = _losCache.get(key);
+  return cached && now >= cached.at && now - cached.at < LOS_THROTTLE_MS ? cached : null;
+}
+
+function probeThrottledLoS(player, entity, now) {
+  const cached = getCachedLoS(entity, now);
+  if (cached) return cached;
+
+  let inLineOfSight = false;
+  let hasLineOfFire = false;
+  const pgx = Math.floor(player.gridX);
+  const pgy = Math.floor(player.gridY);
+  const egx = Math.floor(entity.gridX);
+  const egy = Math.floor(entity.gridY);
+  const api = getRawApi();
+
+  try {
+    if (api && typeof api.isWithinLineOfSight === 'function') {
+      inLineOfSight = Boolean(api.isWithinLineOfSight(pgx, pgy, egx, egy, 150));
+    }
+  } catch (_) {
+    inLineOfSight = false;
+  }
+
+  try {
+    if (api && typeof api.hasLineOfFire === 'function') {
+      hasLineOfFire = Boolean(api.hasLineOfFire(pgx, pgy, egx, egy, 150));
+    }
+  } catch (_) {
+    hasLineOfFire = false;
+  }
+
+  const key = entity.address || entity.id || 0;
+  const snap = { inLineOfSight, hasLineOfFire, at: now };
+  if (key) {
+    if (_losCache.size >= LOS_CACHE_MAX) {
+      const oldestKey = _losCache.keys().next().value;
+      if (oldestKey !== undefined) _losCache.delete(oldestKey);
+    }
+    _losCache.set(key, snap);
+  }
+  return snap;
+}
+
+function sameEntityIdentity(a, b) {
+  if (!a || !b) return false;
+  if (a.address && b.address) return a.address === b.address;
+  if (a.id != null && b.id != null && a.id !== 0 && b.id !== 0) return a.id === b.id;
+  return false;
+}
+
+let _explorerAreaSub = null;
+
+function isExplorerMemorySafe() {
+  if (POE2Cache.inLoadingTransition) return false;
+  const raw = getRawApi();
+  if (raw && !isInGameMemorySafe(raw)) return false;
+  const area = typeof POE2Cache.getAreaInfo === 'function' ? POE2Cache.getAreaInfo() : null;
+  if (area && area.isLoaded === false) return false;
+  return true;
+}
+
+let _eeTableSortMemo = { entities: null, colIdx: -1, asc: true, sorted: [] };
+let _eeModsMemo = { entity: null, rareRows: [], modRows: [] };
+let _eeBuffsMemo = { entity: null, rows: [] };
+
+function resetExplorerAreaCaches() {
+  _losCache.clear();
+  _losCacheAreaKey = '';
+  _losLastPlayerX = NaN;
+  _losLastPlayerY = NaN;
+  entities = [];
+  selectedEntity = null;
+  selectedFullEntity = null;
+  selectedFullAddr = 0;
+  selectedFullAt = 0;
+  selectedLiveActor = null;
+  selectedLiveFreeze = null;
+  selectedComponents = null;
+  selectedComponentsAddr = 0;
+  _losPendingCount = 0;
+  _eeTableSortMemo = { entities: null, colIdx: -1, asc: true, sorted: [] };
+  _eeModsMemo = { entity: null, rareRows: [], modRows: [] };
+  _eeBuffsMemo = { entity: null, rows: [] };
+  _statListMemo = { entity: null, sq: '', loaded: false, itemRows: [], buffRows: [] };
+  listDirty = true;
+}
+
+onSessionReset(() => {
+  resetExplorerAreaCaches();
+  lastEntityRefreshAt = 0;
+});
+
+function ensureExplorerAreaSub() {
+  if (_explorerAreaSub || typeof POE2Cache.onAreaChange !== 'function') return;
+  _explorerAreaSub = POE2Cache.onAreaChange(() => {
+    resetExplorerAreaCaches();
+  });
+}
+
+function teardownExplorerAreaSub() {
+  if (typeof _explorerAreaSub === 'function') {
+    try {
+      _explorerAreaSub();
+    } catch (_) {}
+  } else if (_explorerAreaSub && typeof _explorerAreaSub.dispose === 'function') {
+    try {
+      _explorerAreaSub.dispose();
+    } catch (_) {}
+  }
+  _explorerAreaSub = null;
+}
+
+function isOnlyCategoryEnabled(targetCat) {
+  if (!categoryFilters[targetCat]) return false;
+  for (const k in categoryFilters) {
+    if (k !== targetCat && categoryFilters[k]) return false;
+  }
+  return true;
+}
+
+const _eeActorScratch = {};
+const _eeFreezeScratch = {};
+
+function refreshSelectedDetails(now, player) {
+  if (!isExplorerMemorySafe()) return;
+  if (!selectedEntity) {
+    selectedFullEntity = null;
+    selectedFullAddr = 0;
+    selectedLiveActor = null;
+    selectedLiveFreeze = null;
+    selectedComponents = null;
+    selectedComponentsAddr = 0;
+    return;
+  }
+  const liveRow = entities.find((r) => sameEntityIdentity(r, selectedEntity));
+  if (!liveRow) {
+    selectedLiveActor = null;
+    selectedLiveFreeze = null;
+    return;
+  }
+
+  selectedEntity = liveRow;
+  const addr = Number(liveRow.address) || 0;
+
+  if (
+    liveRow.hasPosition &&
+    liveRow.distance < 150 &&
+    player &&
+    Number.isFinite(player.gridX) &&
+    Number.isFinite(player.gridY)
+  ) {
+    const los = probeThrottledLoS(player, liveRow.entity, now);
+    liveRow.inLineOfSight = los.inLineOfSight;
+    liveRow.hasLineOfFire = los.hasLineOfFire;
+    liveRow.losChecked = true;
+  }
+
+  if (addr === selectedFullAddr && now >= selectedFullAt && now - selectedFullAt < DETAIL_REFRESH_MS) return;
+  selectedFullAddr = addr;
+  selectedFullAt = now;
+
+  try {
+    const scanMaxDist =
+      liveRow.hasPosition && Number.isFinite(liveRow.distance) && liveRow.distance < 400
+        ? Math.max(40, Math.ceil(liveRow.distance + 25))
+        : undefined;
+    const detailOpts = {
+      lightweight: false,
+      includeTileEntities: quickFlags.tiles,
+    };
+    if (scanMaxDist) detailOpts.maxDistance = scanMaxDist;
+    if (liveRow.category === 'Monsters') {
+      detailOpts.type = 'Monster';
+      if (quickFlags.alive || liveRow.entity?.isAlive === true) detailOpts.aliveOnly = true;
+    } else if (liveRow.category === 'Items' && entityHasWorldItem(liveRow.entity) && !quickFlags.tiles) {
+      detailOpts.type = 'Item';
+    }
+    const fullList = POE2Cache.getEntities(detailOpts) || [];
+    const found = fullList.find((e) => sameEntityIdentity(e, liveRow));
+    selectedFullEntity = found || liveRow.entity;
+  } catch (_) {
+    selectedFullEntity = liveRow.entity;
+  }
+
+  const actorPtr = Number(selectedFullEntity?.actorComponentPtr || liveRow.entity?.actorComponentPtr || 0);
+  if (isExplorerMemorySafe() && isUserPtr(actorPtr)) {
+    selectedLiveActor = readActorChannelState(getRawApi(), actorPtr, _eeActorScratch);
+    selectedLiveFreeze = readActorFreezeBuildup(getRawApi(), actorPtr, _eeFreezeScratch);
+  } else {
+    selectedLiveActor = null;
+    selectedLiveFreeze = null;
+  }
+
+  if (addr > 0 && addr !== selectedComponentsAddr) {
+    selectedComponentsAddr = addr;
+    selectedComponents = null;
+  }
+}
+
+function passesEntityFilters(e, category, query) {
+  if (categoryFilters[category] === false) return false;
+  if (quickFlags.alive) {
+    const isDead = e.isAlive === false || e.isDead === true || (e.healthMax > 0 && (e.healthCurrent ?? 1) <= 0);
+    if (!e.isAlive || isDead) return false;
+  }
+  if (quickFlags.targetable && !e.isTargetable) return false;
+  if (quickFlags.items && typeof e.rarity === 'undefined' && !entityHasWorldItem(e)) return false;
+  if (!query) return true;
+  const metaPath = e.baseEntityPath || e.name || e.path || '';
+  const shortName = getShortName(metaPath, e);
+  const addrStr = e.address ? `0x${e.address.toString(16).toLowerCase()}` : '';
+  const hay =
+    `${shortName} ${metaPath} ${e.renderName || ''} ${e.playerName || ''} ${e.worldItemBaseName || ''} ${e.worldItemUniqueName || ''} ${category} ${addrStr}`.toLowerCase();
+  return hay.includes(query);
+}
+
+function updateEntities(force = false) {
+  ensureExplorerAreaSub();
+  if (!isExplorerMemorySafe()) return;
+  const now = Date.now();
+  tryLoadStatNamesInTick(now);
+
+  if (!force && !listDirty && now >= lastEntityRefreshAt && now - lastEntityRefreshAt < ENTITY_REFRESH_MS) {
+    return;
+  }
+  lastEntityRefreshAt = now;
+  listDirty = false;
+
+  try {
+    const player = POE2Cache.getLocalPlayer();
     if (!player) {
       entities = [];
       return;
     }
 
-    // Read all entity attributes (no lightweight mode - need full stats for debugging)
-    const allEntities = poe2.getEntities();
-
-    // Debug logging (only first few times)
-    if (!globalThis.entityExplorerDebugCount) {
-      globalThis.entityExplorerDebugCount = 0;
+    const area = typeof POE2Cache.getArea === 'function' ? POE2Cache.getArea() : null;
+    const areaKey = `${area?.areaId || ''}:${area?.areaInstance || 0}`;
+    if (areaKey !== _losCacheAreaKey) {
+      _losCacheAreaKey = areaKey;
+      _losCache.clear();
+      _losLastPlayerX = NaN;
+      _losLastPlayerY = NaN;
+      _losPendingCount = 0;
+      selectedEntity = null;
+      selectedFullEntity = null;
+      selectedFullAddr = 0;
+      selectedFullAt = 0;
+      selectedLiveActor = null;
+      selectedLiveFreeze = null;
+      selectedComponents = null;
+      selectedComponentsAddr = 0;
+      _eeTableSortMemo = { entities: null, colIdx: -1, asc: true, sorted: [] };
+      _eeModsMemo = { entity: null, rareRows: [], modRows: [] };
+      _eeBuffsMemo = { entity: null, rows: [] };
+      _statListMemo = { entity: null, sq: '', loaded: false, itemRows: [], buffRows: [] };
     }
-    if (globalThis.entityExplorerDebugCount < 3) {
-      console.log(`[EntityExplorer] Got ${allEntities ? allEntities.length : 0} entities from C++`);
-      if (allEntities && allEntities.length > 0) {
-        const first = allEntities[0];
-        console.log(`[EntityExplorer] First entity name: ${first.name}`);
-        console.log(`[EntityExplorer] First entity pos: (${first.gridX}, ${first.gridY})`);
-        console.log(`[EntityExplorer] First entity isValid: ${first.isValid}`);
-        console.log(`[EntityExplorer] Player pos: (${player.gridX}, ${player.gridY})`);
 
-        // Calculate distance to first entity
-        const dist = distance2D(player.gridX, player.gridY, first.gridX, first.gridY);
-        console.log(`[EntityExplorer] Distance to first entity: ${dist.toFixed(1)}`);
-      }
-      globalThis.entityExplorerDebugCount++;
+    syncLosCachePosition(player);
+
+    const queryOpts = {
+      lightweight: true,
+      includeTileEntities: quickFlags.tiles,
+    };
+    if (isOnlyCategoryEnabled('Monsters')) {
+      queryOpts.type = 'Monster';
+      if (quickFlags.alive) queryOpts.aliveOnly = true;
+    } else if (isOnlyCategoryEnabled('Items') && !quickFlags.tiles) {
+      queryOpts.type = 'Item';
     }
-
+    const allEntities = POE2Cache.getEntities(queryOpts);
     if (!allEntities || allEntities.length === 0) {
       entities = [];
       return;
     }
 
-    // Process and filter entities
-    entities = allEntities
-      .map(e => {
-        // Check if entity has valid position
-        const hasPos = (e.gridX !== undefined && e.gridX !== 0) || (e.gridY !== undefined && e.gridY !== 0);
+    const query = filterText.trim().toLowerCase();
+    const hasPlayerPos = Number.isFinite(player.gridX) && Number.isFinite(player.gridY);
+    const candidates = [];
+    const n = allEntities.length;
 
-        // Calculate distance (or set to max for entities without position)
-        const dist = hasPos ? distance2D(player.gridX, player.gridY, e.gridX, e.gridY) : 999999;
+    for (let i = 0; i < n; i++) {
+      const e = allEntities[i];
+      if (!e) continue;
+      const metaPath = e.baseEntityPath || e.name || e.path || '';
+      const category = getCategory(metaPath, e);
+      if (!passesEntityFilters(e, category, query)) continue;
 
-        // Check line of sight (only for entities with position and within reasonable range)
-        let inLineOfSight = false;
-        let hasLineOfFire = false;
-        if (hasPos && dist < 150) {  // Only check LoS for entities within network bubble
-          try {
-            inLineOfSight = poe2.isWithinLineOfSight(
-              Math.floor(player.gridX),
-              Math.floor(player.gridY),
-              Math.floor(e.gridX),
-              Math.floor(e.gridY),
-              150  // Max distance for LoS check
-            );
-          } catch (err) {
-            // LoS function may not be available yet
-            inLineOfSight = false;  // Assume invisible if can't check
-          }
+      const hasPos = Number.isFinite(e.gridX) && Number.isFinite(e.gridY);
+      const dist = hasPos && hasPlayerPos ? Math.hypot(e.gridX - player.gridX, e.gridY - player.gridY) : 999999;
+      if (quickFlags.los && (!hasPos || !hasPlayerPos || dist >= 150)) {
+        continue;
+      }
+      candidates.push({ e, metaPath, category, hasPos, dist });
+    }
 
-          try {
-            if (typeof poe2.hasLineOfFire === 'function') {
-              hasLineOfFire = poe2.hasLineOfFire(
-                Math.floor(player.gridX),
-                Math.floor(player.gridY),
-                Math.floor(e.gridX),
-                Math.floor(e.gridY),
-                150
-              );
-            }
-          } catch (err) {
-            hasLineOfFire = false;  // Assume blocked if can't check
-          }
+    if (quickFlags.los && candidates.length > 1) {
+      candidates.sort((a, b) => a.dist - b.dist);
+    }
+
+    const out = [];
+    let losProbesUsed = 0;
+    let losPending = 0;
+    if (quickFlags.los && hasPlayerPos) {
+      for (let i = 0; i < candidates.length && losProbesUsed < MAX_LOS_PROBES_PER_TICK; i++) {
+        const c = candidates[i];
+        if (!c.hasPos || c.dist >= 150) continue;
+        const key = Number(c.e.address) || Number(c.e.id) || 0;
+        if (key && !_losCache.has(key)) {
+          probeThrottledLoS(player, c.e, now);
+          losProbesUsed++;
         }
-
-        const category = getCategory(e.name, e);
-        const shortName = getShortName(e.name, e);
-
-        return {
-          ...e,
-          category: category,
-          shortName: shortName,
-          distance: dist,
-          hasPosition: hasPos,
-          inLineOfSight: inLineOfSight,
-          hasLineOfFire: hasLineOfFire
-        };
-      })
-      .filter(e => {
-        // Filter by category
-        if (categoryFilters[e.category] === false) return false;
-
-        // Filter by alive status
-        if (showOnlyAlive && !e.isAlive) return false;
-
-        // Filter by targetable
-        if (showOnlyTargetable && !e.isTargetable) return false;
-
-        // Filter by items (has rarity)
-        if (showOnlyItems && typeof e.rarity === 'undefined') return false;
-
-        // Filter by line of sight
-        if (showOnlyInLoS && !e.inLineOfSight) return false;
-
-        return true;
-      })
-      .sort((a, b) => {
-        let result = 0;
-
-        switch (sortColumn) {
-          case 'name':
-            result = a.shortName.localeCompare(b.shortName);
-            break;
-          case 'distance':
-            result = a.distance - b.distance;
-            break;
-          case 'type':
-            result = a.category.localeCompare(b.category);
-            break;
-          case 'health':
-            const aHealth = a.healthMax || 0;
-            const bHealth = b.healthMax || 0;
-            result = aHealth - bHealth;
-            break;
-          case 'rarity':
-            const aRarity = a.rarity || 0;
-            const bRarity = b.rarity || 0;
-            result = aRarity - bRarity;
-            break;
-          default:
-            result = a.distance - b.distance;
+      }
+    }
+    for (let i = 0; i < candidates.length; i++) {
+      const { e, metaPath, category, hasPos, dist } = candidates[i];
+      let inLineOfSight = false;
+      let hasLineOfFire = false;
+      let losChecked = false;
+      const cachedLos = getCachedLoS(e, now);
+      if (cachedLos) {
+        inLineOfSight = cachedLos.inLineOfSight;
+        hasLineOfFire = cachedLos.hasLineOfFire;
+        losChecked = true;
+      } else if (quickFlags.los && hasPos && hasPlayerPos && dist < 150) {
+        if (losProbesUsed < MAX_LOS_PROBES_PER_TICK) {
+          const los = probeThrottledLoS(player, e, now);
+          losProbesUsed++;
+          inLineOfSight = los.inLineOfSight;
+          hasLineOfFire = los.hasLineOfFire;
+          losChecked = true;
+        } else {
+          losPending++;
         }
+      }
 
-        return sortAscending ? result : -result;
+      if (quickFlags.los && (!losChecked || !inLineOfSight)) {
+        continue;
+      }
+
+      out.push({
+        entity: e,
+        address: e.address || 0,
+        id: e.id || 0,
+        name: metaPath,
+        category,
+        shortName: getShortName(metaPath, e),
+        distance: dist,
+        hasPosition: hasPos,
+        inLineOfSight,
+        hasLineOfFire,
+        losChecked,
       });
+    }
 
+    _losPendingCount = losPending;
+    entities = out;
+    refreshSelectedDetails(now, player);
   } catch (e) {
-    console.error("Entity Explorer update error:", e);
+    console.error('Entity Explorer update error:', e);
   }
 }
 
-// Draw entity details panel
-function drawEntityDetails(entity) {
-  ImGui.separator();
-  ImGui.textColored([0.4, 0.8, 1.0, 1.0], "Entity Details");
-  ImGui.separator();
+function resolveEntityUniqueDisplay(entity) {
+  const artKey = String(entity?.worldItemUniqueName || '').trim();
+  if (!artKey) return '';
+  const hits = resolveUniqueByArtKey(artKey);
+  if (Array.isArray(hits) && hits.length > 0) return hits.join(' / ');
+  return artKey;
+}
 
-  // Basic info
-  ImGui.text(`Name: ${entity.shortName || '<unnamed>'}`);
-  const nameSource = getNameSource(entity);
-  ImGui.sameLine();
-  ImGui.textColored([0.5, 0.5, 0.5, 1.0], `(${nameSource})`);
-
-  if (entity.name) {
-    ImGui.text(`Metadata Path: ${entity.name}`);
+function formatModFieldValue(v) {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'bigint') return `0x${v.toString(16)}`;
+  if (Array.isArray(v)) {
+    return v
+      .map((entry) => {
+        if (entry && typeof entry === 'object') {
+          const nm = String(entry.displayName || entry.name || entry.text || '').trim();
+          const vals = Array.isArray(entry.statValues)
+            ? entry.statValues
+            : entry.value0 !== undefined
+              ? [entry.value0, ...(entry.value1 !== undefined ? [entry.value1] : [])]
+              : [];
+          if (nm) return vals.length > 0 ? `${nm}(${vals.join(',')})` : nm;
+          try {
+            return JSON.stringify(entry, (_k, val) => (typeof val === 'bigint' ? `0x${val.toString(16)}` : val));
+          } catch (_) {
+            return String(entry);
+          }
+        }
+        return String(entry);
+      })
+      .join(', ');
   }
-  if (entity.playerName) {
-    ImGui.text(`Character Name: ${entity.playerName}`);
-  }
-  if (entity.renderName) {
-    ImGui.text(`Render Name: ${entity.renderName}`);
-  }
-
-  ImGui.text(`Category: ${entity.category}`);
-  if (entity.hasPosition) {
-    ImGui.text(`Distance: ${entity.distance.toFixed(1)} units`);
-    // Line of Sight status
-    ImGui.text("Line of Sight: ");
-    ImGui.sameLine();
-    if (entity.distance < 150) {
-      if (entity.inLineOfSight) {
-        ImGui.textColored([0.3, 1.0, 0.3, 1.0], "Clear");
-      } else {
-        ImGui.textColored([1.0, 0.3, 0.3, 1.0], "Blocked");
-      }
-
-      ImGui.text("Line of Fire: ");
-      ImGui.sameLine();
-      if (entity.hasLineOfFire) {
-        ImGui.textColored([0.3, 1.0, 0.3, 1.0], "Clear");
-      } else {
-        ImGui.textColored([1.0, 0.3, 0.3, 1.0], "Blocked");
-      }
-    } else {
-      ImGui.textColored([0.5, 0.5, 0.5, 1.0], "Too far");
-      ImGui.textColored([0.5, 0.5, 0.5, 1.0], "Line of Fire: Too far");
+  if (typeof v === 'object') {
+    try {
+      return JSON.stringify(v, (_k, val) => (typeof val === 'bigint' ? `0x${val.toString(16)}` : val));
+    } catch (_) {
+      return String(v);
     }
+  }
+  return String(v);
+}
+
+function buildEntityJsonSnapshot(row, entity) {
+  const uniqueDisplay = resolveEntityUniqueDisplay(entity);
+  const safe = {
+    shortName: row.shortName,
+    category: row.category,
+    path: row.name,
+    address: formatAddrHex(entity.address),
+    id: entity.id || 0,
+    entityType: entity.entityType || null,
+    entitySubtype: entity.entitySubtype || null,
+    distance: row.hasPosition ? Number(row.distance.toFixed(2)) : null,
+    grid: row.hasPosition ? [entity.gridX, entity.gridY] : null,
+    world: row.hasPosition ? [entity.worldX ?? 0, entity.worldY ?? 0, entity.worldZ ?? 0] : null,
+    health: entity.healthMax !== undefined ? [entity.healthCurrent ?? 0, entity.healthMax] : null,
+    es: entity.esMax ? [entity.esCurrent ?? 0, entity.esMax] : null,
+    rarity: entity.worldItemRarity ?? entity.rarity ?? null,
+    uniqueDisplayName: uniqueDisplay || undefined,
+    identified: entity.worldItemIdentified ?? entity.mods?.identified ?? undefined,
+    unidentifiedTier: entity.worldItemUnidentifiedTier ?? entity.mods?.unidentifiedTier ?? undefined,
+    isAlive: entity.isAlive ?? null,
+    isTargetable: entity.isTargetable ?? null,
+    rareMods: Array.isArray(entity.rareMods) ? entity.rareMods : undefined,
+    buffsCount: Array.isArray(entity.buffs) ? entity.buffs.length : (entity.buffsCount ?? 0),
+  };
+  return JSON.stringify(safe, (_k, val) => (typeof val === 'bigint' ? '0x' + val.toString(16) : val), 2);
+}
+
+function drawDetailsSummary(row, entity, isDespawned) {
+  const addrHex = formatAddrHex(entity.address);
+  if (isEmbeddedWindowMode()) {
+    drawWrappedColored(PALETTE.goldBright, escImGui(row.shortName || '<unnamed>'));
+    ImGui.textDisabled(escImGui(`Source: ${getNameSource(entity)}`));
   } else {
-    ImGui.textColored([0.5, 0.5, 0.5, 1.0], "Distance: N/A");
-  }
-  ImGui.text(`Address: 0x${entity.address.toString(16).toUpperCase()}`);
-  ImGui.text(`ID: ${entity.id || 0}`);
-
-  // Derived type information (from components, like GameHelper2)
-  if (entity.entityType) {
-    const typeColor = entity.entityType === 'Player' ? [0.4, 1.0, 0.4, 1.0] :
-                      entity.entityType === 'Monster' ? [1.0, 0.4, 0.4, 1.0] :
-                      entity.entityType === 'Chest' ? [1.0, 0.8, 0.2, 1.0] :
-                      entity.entityType === 'NPC' ? [0.4, 0.8, 1.0, 1.0] :
-                      [0.7, 0.7, 0.7, 1.0];
-    ImGui.text("Type: ");
+    ImGui.textColored(PALETTE.goldBright, escImGui(row.shortName || '<unnamed>'));
     ImGui.sameLine();
-    ImGui.textColored(typeColor, entity.entityType);
+    ImGui.textDisabled(escImGui(`(${getNameSource(entity)})`));
   }
+
+  if (
+    uiButton(ImGui, 'Copy Path##ee_cp_path', {
+      variant: 'secondary',
+      tone: 'gold',
+      compact: true,
+      tooltip: 'Copy full metadata path.',
+    })
+  ) {
+    copyTextSafe(row.name || row.shortName || '', 'Copied Path');
+  }
+  ImGui.sameLine(0, 5);
+  if (
+    uiButton(ImGui, 'Copy Addr##ee_cp_addr', {
+      variant: 'secondary',
+      tone: 'cyan',
+      compact: true,
+      tooltip: 'Copy hex entity address.',
+    })
+  ) {
+    copyTextSafe(addrHex, 'Copied Address');
+  }
+  ImGui.sameLine(0, 5);
+  if (
+    uiButton(ImGui, 'Copy JSON##ee_cp_json', {
+      variant: 'secondary',
+      tone: 'emerald',
+      compact: true,
+      tooltip: 'Copy structured entity summary JSON.',
+    })
+  ) {
+    copyTextSafe(buildEntityJsonSnapshot(row, entity), 'Copied Entity JSON');
+  }
+
+  ImGui.spacing();
+  const rows = [
+    ['Category / Type', `${row.category}${entity.entityType ? ` (${entity.entityType})` : ''}`, 'cyan'],
+    ['Address / ID', `${addrHex}  #${entity.id || 0}`, 'gold'],
+  ];
+  if (row.name) rows.push(['Metadata Path', row.name, 'muted']);
+  if (entity.playerName) rows.push(['Character', entity.playerName, 'ok']);
+  if (entity.renderName) rows.push(['Render Name', entity.renderName, 'info']);
   if (entity.entitySubtype && entity.entitySubtype !== 'None' && entity.entitySubtype !== 'Unidentified') {
-    ImGui.text(`Subtype: ${entity.entitySubtype}`);
+    rows.push(['Subtype', entity.entitySubtype, 'amber']);
   }
-  if (entity.isLocalPlayer) {
-    ImGui.textColored([0.2, 1.0, 0.2, 1.0], "(LOCAL PLAYER)");
+  if (row.hasPosition && row.distance < 999990) {
+    const losLabel = isDespawned
+      ? 'Despawned'
+      : row.losChecked
+        ? `LoS:${row.inLineOfSight ? 'Yes' : 'No'} / LoF:${row.hasLineOfFire ? 'Yes' : 'No'}`
+        : row.distance >= 150
+          ? 'Too far (>150u)'
+          : 'Pending';
+    rows.push(['Dist / Visibility', `${row.distance.toFixed(1)}u  (${losLabel})`, row.inLineOfSight ? 'ok' : 'warn']);
   }
+  infoCard(ImGui, isDespawned ? 'Entity Summary (Despawned)' : 'Entity Summary', rows, {
+    id: 'ee_det_summary',
+    tone: isDespawned ? 'warn' : 'cyan',
+  });
+}
 
-  ImGui.separator();
-
-  // Position
-  if (ImGui.collapsingHeader("Position & Render")) {
-    if (entity.hasPosition) {
-      ImGui.textColored([0.4, 1.0, 0.4, 1.0], "Component Position (Render):");
-      ImGui.text(`  Grid: (${entity.gridX.toFixed(1)}, ${entity.gridY.toFixed(1)})`);
-      ImGui.text(`  World: (${entity.worldX.toFixed(1)}, ${entity.worldY.toFixed(1)}, ${entity.worldZ.toFixed(1)})`);
+function drawDetailsPosition(row, entity) {
+  withAccordion(ImGui, 'ee_acc_pos', 'Position & Render', { tone: 'emerald', defaultOpen: true }, () => {
+    if (row.hasPosition) {
+      ImGui.text(`Grid: (${(Number(entity.gridX) || 0).toFixed(1)}, ${(Number(entity.gridY) || 0).toFixed(1)})`);
+      ImGui.text(
+        `World: (${(Number(entity.worldX) || 0).toFixed(1)}, ${(Number(entity.worldY) || 0).toFixed(1)}, ${(Number(entity.worldZ) || 0).toFixed(1)})`
+      );
       if (entity.terrainHeight !== undefined) {
-        ImGui.text(`  Terrain Height: ${entity.terrainHeight.toFixed(2)}`);
+        ImGui.text(`Terrain Height: ${(Number(entity.terrainHeight) || 0).toFixed(2)}`);
       }
       if (entity.rotationX !== undefined) {
-        ImGui.text(`  Rotation: (${entity.rotationX.toFixed(2)}, ${entity.rotationY.toFixed(2)}, ${entity.rotationZ.toFixed(2)})`);
+        ImGui.text(
+          `Rotation: (${(Number(entity.rotationX) || 0).toFixed(2)}, ${(Number(entity.rotationY) || 0).toFixed(2)}, ${(Number(entity.rotationZ) || 0).toFixed(2)})`
+        );
       }
-      // Model Bounds (from Render component)
       if (entity.boundsX !== undefined || entity.boundsY !== undefined || entity.boundsZ !== undefined) {
-        ImGui.textColored([0.8, 0.6, 1.0, 1.0], "Model Bounds:");
-        ImGui.text(`  X: ${(entity.boundsX || 0).toFixed(2)}, Y: ${(entity.boundsY || 0).toFixed(2)}, Z: ${(entity.boundsZ || 0).toFixed(2)}`);
+        ImGui.textDisabled(
+          `Bounds: X=${(Number(entity.boundsX) || 0).toFixed(2)} Y=${(Number(entity.boundsY) || 0).toFixed(2)} Z=${(Number(entity.boundsZ) || 0).toFixed(2)}`
+        );
       }
     } else {
-      ImGui.textColored([0.7, 0.7, 0.7, 1.0], "No Render Component");
+      ImGui.textDisabled('No Render Component');
     }
+    if ((entity.legacyGridX || 0) !== 0 || (entity.legacyGridY || 0) !== 0) {
+      ImGui.textColored(
+        PALETTE.amber,
+        `Positioned Grid: (${(Number(entity.legacyGridX) || 0).toFixed(1)}, ${(Number(entity.legacyGridY) || 0).toFixed(1)})`
+      );
+    }
+  });
+}
 
-    // Legacy position (from entity struct, not component)
-    if (entity.legacyGridX !== undefined && entity.legacyGridY !== undefined) {
-      const hasLegacyPos = (entity.legacyGridX !== 0 || entity.legacyGridY !== 0);
-      if (hasLegacyPos) {
-        ImGui.separator();
-        ImGui.textColored([0.8, 0.8, 0.4, 1.0], "Non-Component Position:");
-        ImGui.text(`  Grid: (${entity.legacyGridX.toFixed(1)}, ${entity.legacyGridY.toFixed(1)})`);
+function drawVitalLine(label, cur, max, col) {
+  const c = Number(cur) || 0;
+  const m = Number(max) || 0;
+  const pct = m > 0 ? Math.round((c / m) * 100) : 0;
+  ImGui.text(escImGui(`${label}:`));
+  ImGui.sameLine();
+  ImGui.textColored(col, `${c}/${m} (${pct}%%)`);
+}
+
+function drawDetailsLifeAndStatus(entity) {
+  if (entity.healthMax !== undefined) {
+    withAccordion(ImGui, 'ee_acc_life', 'Life & Resources', { tone: 'crimson', defaultOpen: true }, () => {
+      const hpCur = Number(entity.healthCurrent) || 0;
+      const hpMax = Number(entity.healthMax) || 0;
+      const isLiving = entity.isAlive !== false && entity.isDead !== true && !(hpMax > 0 && hpCur <= 0);
+      statusBadge(ImGui, isLiving ? 'ALIVE' : 'DEAD', isLiving ? 'ok' : 'err');
+      const hpCol = !isLiving
+        ? PALETTE.textMuted
+        : hpCur < hpMax * 0.3
+          ? PALETTE.crimson
+          : hpCur < hpMax * 0.7
+            ? PALETTE.amber
+            : PALETTE.emerald;
+      drawVitalLine('Health', hpCur, hpMax, hpCol);
+      if (Number(entity.esMax) > 0) drawVitalLine('Energy Shield', entity.esCurrent, entity.esMax, PALETTE.cyan);
+      if (Number(entity.manaMax) > 0) drawVitalLine('Mana', entity.manaCurrent, entity.manaMax, PALETTE.cyan);
+      if (Number(entity.rageMax) > 0) drawVitalLine('Rage', entity.rageCurrent, entity.rageMax, PALETTE.amber);
+    });
+  }
+
+  if (entity.level !== undefined) {
+    withAccordion(ImGui, 'ee_acc_player', 'Character / Level', { tone: 'emerald' }, () => {
+      if (entity.playerName) ImGui.text(escImGui(`Character Name: ${entity.playerName}`));
+      ImGui.text(`Level: ${entity.level}`);
+      ImGui.text(`Experience: ${entity.xp ?? 0}`);
+    });
+  }
+
+  const hasGround = Boolean(entity.groundEffectName);
+  const hasImmunity = Boolean(
+    entity.cannotBeDamaged ||
+    entity.isHiddenMonster ||
+    entity.cannotBeDamagedOutsideRadius ||
+    entity.cannotBeDamagedByNonPlayer ||
+    hasGround
+  );
+  if (entity.isTargetable !== undefined || hasImmunity || entity.reaction !== undefined) {
+    withAccordion(ImGui, 'ee_acc_flags', 'Targetable, Faction & Immunities', { tone: 'amber' }, () => {
+      if (entity.isTargetable !== undefined) {
+        ImGui.text(
+          `Targetable: ${entity.isTargetable ? 'Yes' : 'No'} | Highlight: ${entity.isHighlightable ? 'Yes' : 'No'} | Hidden: ${entity.hiddenFromPlayer ? 'Yes' : 'No'}`
+        );
       }
-    }
-  }
-
-  // Life component
-  if (entity.healthMax !== undefined && ImGui.collapsingHeader("Life & Resources")) {
-    ImGui.text(`Alive: ${entity.isAlive ? 'Yes' : 'No'}`);
-
-    // Health
-    const hpPercent = entity.healthMax > 0 ? (entity.healthCurrent / entity.healthMax * 100).toFixed(0) : 0;
-    const hpColor = entity.healthCurrent < entity.healthMax * 0.3 ? [1.0, 0.3, 0.3, 1.0] :
-                    entity.healthCurrent < entity.healthMax * 0.7 ? [1.0, 1.0, 0.3, 1.0] :
-                    [0.3, 1.0, 0.3, 1.0];
-    ImGui.text("Health:");
-    ImGui.sameLine();
-    ImGui.textColored(hpColor, `${entity.healthCurrent}/${entity.healthMax} (${hpPercent}%)`);
-
-    // Energy Shield
-    if (entity.esMax > 0) {
-      const esPercent = (entity.esCurrent / entity.esMax * 100).toFixed(0);
-      ImGui.text("Energy Shield:");
-      ImGui.sameLine();
-      ImGui.textColored([0.4, 0.4, 1.0, 1.0], `${entity.esCurrent}/${entity.esMax} (${esPercent}%)`);
-    }
-
-    // Mana
-    if (entity.manaMax > 0) {
-      const manaPercent = (entity.manaCurrent / entity.manaMax * 100).toFixed(0);
-      ImGui.text("Mana:");
-      ImGui.sameLine();
-      ImGui.textColored([0.4, 0.8, 1.0, 1.0], `${entity.manaCurrent}/${entity.manaMax} (${manaPercent}%)`);
-    }
-
-    // Rage
-    if (entity.rageMax > 0) {
-      const ragePercent = (entity.rageCurrent / entity.rageMax * 100).toFixed(0);
-      ImGui.text("Rage:");
-      ImGui.sameLine();
-      ImGui.textColored([1.0, 0.5, 0.2, 1.0], `${entity.rageCurrent}/${entity.rageMax} (${ragePercent}%)`);
-    }
-  }
-
-  // Player component
-  if (entity.level !== undefined && ImGui.collapsingHeader("Player Info")) {
-    if (entity.playerName) {
-      ImGui.text(`Character Name: ${entity.playerName}`);
-    }
-    ImGui.text(`Level: ${entity.level}`);
-    ImGui.text(`Experience: ${entity.xp}`);
-  }
-
-  // Targetable component
-  if (entity.isTargetable !== undefined && ImGui.collapsingHeader("Targetable")) {
-    ImGui.text(`Can Target: ${entity.isTargetable ? 'Yes' : 'No'}`);
-    ImGui.text(`Can Highlight: ${entity.isHighlightable ? 'Yes' : 'No'}`);
-    ImGui.text(`Hidden: ${entity.hiddenFromPlayer ? 'Yes' : 'No'}`);
-  }
-
-  // Immunity flags (from Stats component)
-  const hasAnyImmunity = entity.cannotBeDamaged || entity.isHiddenMonster || 
-                         entity.cannotBeDamagedOutsideRadius || entity.cannotBeDamagedByNonPlayer ||
-                         entity.hasGroundEffect;
-  if (hasAnyImmunity && ImGui.collapsingHeader("Immunity Flags")) {
-    if (entity.cannotBeDamaged) {
-      ImGui.textColored([1.0, 0.3, 0.3, 1.0], "Cannot Be Damaged: Yes");
-    }
-    if (entity.isHiddenMonster) {
-      ImGui.textColored([1.0, 0.6, 0.0, 1.0], "Is Hidden Monster: Yes");
-    }
-    if (entity.cannotBeDamagedOutsideRadius) {
-      ImGui.textColored([1.0, 1.0, 0.0, 1.0], "Cannot Be Damaged Outside Radius: Yes");
-    }
-    if (entity.cannotBeDamagedByNonPlayer) {
-      ImGui.textColored([0.5, 0.5, 1.0, 1.0], "Cannot Be Damaged By Non-Player: Yes");
-    }
-    if (entity.hasGroundEffect) {
-      ImGui.textColored([0.0, 1.0, 1.0, 1.0], `Ground Effect: ${entity.groundEffectName || 'Yes'}`);
-    }
-  }
-
-  // Item properties (rarity & WorldItem data)
-  if ((entity.rarity !== undefined || entity.hasWorldItem) && ImGui.collapsingHeader("Item Properties")) {
-    // Unique name (only for actual unique items - validated via art path)
-    if (entity.worldItemUniqueName) {
-      ImGui.text("Unique Name:");
-      ImGui.sameLine();
-      ImGui.textColored([1.0, 0.5, 0.0, 1.0], entity.worldItemUniqueName);
-    }
-    
-    // Base type name
-    if (entity.worldItemBaseName) {
-      ImGui.text("Base Type:");
-      ImGui.sameLine();
-      ImGui.textColored([0.8, 0.8, 0.8, 1.0], entity.worldItemBaseName);
-    }
-    
-    // Rarity - prefer worldItemRarity for ground items
-    const itemRarity = entity.worldItemRarity !== undefined ? entity.worldItemRarity : entity.rarity;
-    if (itemRarity !== undefined) {
-      const rarityInfo = getRarityInfo(itemRarity);
-      ImGui.text("Rarity:");
-      ImGui.sameLine();
-      ImGui.textColored(rarityInfo.color, rarityInfo.name);
-    }
-    
-    // Grid size
-    if (entity.worldItemGridWidth !== undefined && entity.worldItemGridHeight !== undefined) {
-      const w = entity.worldItemGridWidth || 1;
-      const h = entity.worldItemGridHeight || 1;
-      if (w > 0 && h > 0) {
-        ImGui.text(`Grid Size: ${w}x${h}`);
+      if (entity.reaction !== undefined) {
+        const reactions = ['Neutral', 'Friendly', 'Enemy', 'Unknown'];
+        const rCols = [PALETTE.textSecondary, PALETTE.emerald, PALETTE.crimson, PALETTE.textMuted];
+        const rLabel = reactions[entity.reaction] || `Unknown (${entity.reaction})`;
+        ImGui.textColored(rCols[entity.reaction] || rCols[3], `Reaction: ${rLabel}`);
       }
-    }
-    
-    // Stack size
-    if (entity.worldItemStackSize !== undefined && entity.worldItemStackSize > 0) {
-      ImGui.text(`Stack Size: ${entity.worldItemStackSize}`);
-    }
-    
-    // WorldItem indicator
-    if (entity.hasWorldItem) {
-      ImGui.textColored([0.5, 0.8, 0.5, 1.0], "(Dropped Item)");
-    }
-  }
-
-  // Chest component
-  if (entity.chestIsOpened !== undefined && ImGui.collapsingHeader("Chest")) {
-    ImGui.text(`Opened: ${entity.chestIsOpened ? 'Yes' : 'No'}`);
-    if (entity.chestIsStrongbox) {
-      ImGui.textColored([1.0, 0.5, 0.0, 1.0], "STRONGBOX");
-    }
-  }
-
-  // Positioned component
-  if (entity.reaction !== undefined && ImGui.collapsingHeader("Faction")) {
-    const reactions = ['Neutral', 'Friendly', 'Enemy'];
-    const reactionColors = [
-      [0.8, 0.8, 0.8, 1.0],  // Neutral
-      [0.4, 1.0, 0.4, 1.0],  // Friendly
-      [1.0, 0.4, 0.4, 1.0]   // Enemy
-    ];
-    ImGui.text("Reaction:");
-    ImGui.sameLine();
-    ImGui.textColored(reactionColors[entity.reaction] || reactionColors[0], reactions[entity.reaction] || 'Unknown');
-    ImGui.text(`Is Friendly: ${entity.isFriendly ? 'Yes' : 'No'}`);
-  }
-
-  // Buffs
-  if (entity.buffsCount !== undefined && ImGui.collapsingHeader("Buffs & Effects")) {
-    ImGui.text(`Active Buffs: ${entity.buffsCount}`);
-
-    if (entity.buffs && entity.buffs.length > 0) {
-      ImGui.separator();
-      for (const buff of entity.buffs) {
-        if (ImGui.treeNode(`${buff.name}##${buff.name}`)) {
-          if (buff.timeLeft > 0) {
-            const percent = buff.totalTime > 0 ? (buff.timeLeft / buff.totalTime * 100).toFixed(0) : 0;
-            ImGui.text(`Time: ${buff.timeLeft.toFixed(1)}s / ${buff.totalTime.toFixed(1)}s (${percent}%)`);
-          }
-          if (buff.charges > 0) {
-            ImGui.text(`Charges: ${buff.charges}`);
-          }
-          if (buff.flaskSlot >= 0 && buff.flaskSlot < 5) {
-            ImGui.text(`Flask Slot: ${buff.flaskSlot + 1}`);
-          }
-          if (buff.effectiveness !== 0) {
-            ImGui.text(`Effectiveness: ${100 + buff.effectiveness}%`);
-          }
-          ImGui.treePop();
-        }
-      }
-    }
-  }
-
-  // Entity Stats
-  if (entity.currentWeaponIndex !== undefined && ImGui.collapsingHeader("Entity Stats")) {
-    // Load stat names on first use
-    loadStatNames();
-    
-    ImGui.text(`Weapon Set: ${entity.currentWeaponIndex + 1}`);
-
-    if (entity.statsFromItems && entity.statsFromItems.length > 0) {
-      ImGui.separator();
-      ImGui.textColored([0.4, 0.8, 1.0, 1.0], `Stats (${entity.statsFromItems.length}):`);
-      
-      // Display all stats directly - parent window handles scrolling
-      for (let i = 0; i < entity.statsFromItems.length; i++) {
-        const stat = entity.statsFromItems[i];
-        const statName = getStatName(stat.key);
-        ImGui.text(`  ${statName}: ${stat.value}`);
-      }
-    }
-
-    // Note: Stats from Buffs reading appears to have incorrect offsets - disabled for now
-    // The values shown are garbage data, likely reading from wrong memory location
-    // TODO: Find correct offset for stats_by_buffs_ptr (currently using 0x198)
+      if (entity.cannotBeDamaged) statusBadge(ImGui, 'CANNOT BE DAMAGED', 'err');
+      if (entity.isHiddenMonster) statusBadge(ImGui, 'HIDDEN MONSTER', 'warn');
+      if (entity.cannotBeDamagedOutsideRadius) statusBadge(ImGui, 'PROXIMITY IMMUNE', 'gold');
+      if (entity.cannotBeDamagedByNonPlayer) statusBadge(ImGui, 'NON-PLAYER IMMUNE', 'violet');
+      if (hasGround) ImGui.textColored(PALETTE.cyan, escImGui(`Ground Effect: ${entity.groundEffectName}`));
+    });
   }
 }
 
-// Main draw function
-function onDraw() {
-  updateEntities();
+function drawDetailsItemAndChest(entity) {
+  if (entity.rarity !== undefined || entityHasWorldItem(entity)) {
+    withAccordion(ImGui, 'ee_acc_item', 'Item Properties', { tone: 'violet' }, () => {
+      if (entity.worldItemUniqueName) {
+        const resolved = resolveEntityUniqueDisplay(entity);
+        const label =
+          resolved && resolved !== entity.worldItemUniqueName
+            ? `Unique: ${resolved} (${entity.worldItemUniqueName})`
+            : `Unique: ${entity.worldItemUniqueName}`;
+        drawWrappedColored(PALETTE.amber, escImGui(label));
+      }
+      if (entity.worldItemDisplayName) {
+        ImGui.textColored(PALETTE.goldBright, escImGui(`Display Name: ${entity.worldItemDisplayName}`));
+      }
+      if (entity.worldItemBaseName) ImGui.text(escImGui(`Base Type: ${entity.worldItemBaseName}`));
+      const itemRarity = entity.worldItemRarity !== undefined ? entity.worldItemRarity : entity.rarity;
+      if (itemRarity !== undefined) {
+        const rInfo = getRarityInfo(itemRarity);
+        ImGui.textColored(rInfo.color, `Rarity: ${rInfo.name}`);
+      }
+      const unidTier = Number(entity.worldItemUnidentifiedTier ?? entity.mods?.unidentifiedTier ?? 0) || 0;
+      const ident = entity.worldItemIdentified ?? entity.mods?.identified;
+      if (ident !== undefined) {
+        statusBadge(ImGui, ident ? 'IDENTIFIED' : 'UNIDENTIFIED', ident ? 'muted' : 'warn');
+        if (!ident && unidTier > 0) {
+          ImGui.sameLine(0, 6);
+          statusBadge(ImGui, `TIER ${unidTier}`, unidTier >= 4 ? 'gold' : 'cyan');
+        }
+      } else if (unidTier > 0) {
+        statusBadge(ImGui, `UNID TIER ${unidTier}`, unidTier >= 4 ? 'gold' : 'cyan');
+      }
+      if (entity.worldItemGridWidth && entity.worldItemGridHeight) {
+        ImGui.text(`Grid Size: ${entity.worldItemGridWidth}x${entity.worldItemGridHeight}`);
+      }
+      if (entity.worldItemStackSize > 0) ImGui.text(`Stack Size: ${entity.worldItemStackSize}`);
+      if (entityHasWorldItem(entity)) statusBadge(ImGui, 'DROPPED ITEM', 'ok');
+    });
+  }
 
-  const player = poe2.getLocalPlayer();
+  if (entity.chestIsOpened !== undefined) {
+    withAccordion(ImGui, 'ee_acc_chest', 'Chest', { tone: 'gold' }, () => {
+      statusBadge(ImGui, entity.chestIsOpened ? 'OPENED' : 'CLOSED', entity.chestIsOpened ? 'muted' : 'ok');
+      if (entity.chestIsStrongbox) {
+        ImGui.sameLine();
+        statusBadge(ImGui, 'STRONGBOX', 'warn');
+      }
+    });
+  }
+}
 
-  // Main window
-  ImGui.setNextWindowSize({x: 900, y: 700}, ImGui.Cond.FirstUseEver);
-  ImGui.setNextWindowPos({x: 1110, y: 10}, ImGui.Cond.FirstUseEver);  // Top, offset from chicken
-  ImGui.setNextWindowCollapsed(true, ImGui.Cond.Once);  // Start collapsed (once per session)
+function formatActiveSkillLine(sk) {
+  if (!sk || typeof sk !== 'object') return String(sk ?? 'Unknown Skill');
+  const typeNum = Number(sk.typeId);
+  const typeHex = Number.isFinite(typeNum) && typeNum !== 0 ? `0x${(typeNum >>> 0).toString(16)}` : '';
+  const baseName =
+    sk.resolvedName || sk.skillName || sk.name || sk.skillType || (typeHex ? `Skill_${typeHex}` : 'Skill');
+  const tags = [];
+  if (typeHex) tags.push(typeHex);
+  if (sk.skillSlot !== undefined && sk.skillSlot !== null) tags.push(`slot=${sk.skillSlot}`);
+  if (sk.weaponSet !== undefined && sk.weaponSet !== null) tags.push(`WS${sk.weaponSet}`);
+  if (Number(sk.skillLevel) > 0) tags.push(`Lv${sk.skillLevel}`);
+  return tags.length ? `${baseName} [${tags.join(' ')}]` : String(baseName);
+}
 
-  if (!ImGui.begin("Entity Explorer", null, ImGui.WindowFlags.None)) {
-    ImGui.end();
+function drawWrappedColored(col, text) {
+  if (typeof ImGui.textWrapped === 'function') {
+    const hasPush =
+      col &&
+      typeof ImGui.pushStyleColor === 'function' &&
+      typeof ImGui.popStyleColor === 'function' &&
+      ImGui.Col?.Text !== undefined;
+    if (hasPush) ImGui.pushStyleColor(ImGui.Col.Text, col);
+    try {
+      ImGui.textWrapped(text);
+    } finally {
+      if (hasPush) ImGui.popStyleColor(1);
+    }
+    return;
+  }
+  if (col) ImGui.textColored(col, text);
+  else ImGui.text(text);
+}
+
+function getMemoizedModsForEntity(entity) {
+  if (_eeModsMemo.entity === entity) return _eeModsMemo;
+  const allMods = extractEntityModStrings(entity);
+  const modsObj = entity.mods && typeof entity.mods === 'object' && !Array.isArray(entity.mods) ? entity.mods : null;
+  const rareRows = [];
+  const seenMods = new Set();
+  for (let i = 0; i < allMods.length; i++) {
+    const rawMod = String(allMods[i] || '');
+    if (!rawMod || seenMods.has(rawMod)) continue;
+    seenMods.add(rawMod);
+    const info = classifyMonsterAffix(rawMod);
+    if (info && info.tier >= MONSTER_AFFIX_TIERS.DEADLY) {
+      rareRows.push({ badge: 'DEADLY', tone: 'err', col: PALETTE.crimson, text: escImGui(`${info.name} [${rawMod}]`) });
+    } else if (info && info.tier >= MONSTER_AFFIX_TIERS.NOTABLE) {
+      rareRows.push({ badge: 'NOTABLE', tone: 'warn', col: PALETTE.amber, text: escImGui(`${info.name} [${rawMod}]`) });
+    } else {
+      const disp = info && info.name && info.name !== rawMod ? `${info.name} [${rawMod}]` : rawMod;
+      rareRows.push({ badge: '', tone: '', col: PALETTE.gold, text: escImGui(`- ${disp}`) });
+    }
+  }
+  const modRows = [];
+  if (modsObj) {
+    const keys = Object.keys(modsObj);
+    for (let i = 0; i < keys.length && i < 20; i++) {
+      const k = keys[i];
+      if (k === 'explicitMods' || k === 'implicitMods' || k === 'enchantMods') continue;
+      const v = modsObj[k];
+      if (v === undefined || v === null) continue;
+      const valStr = formatModFieldValue(v);
+      modRows.push(escImGui(`${k}: ${valStr.slice(0, 120)}`));
+    }
+  }
+  _eeModsMemo = { entity, rareRows, modRows };
+  return _eeModsMemo;
+}
+
+function drawDetailsModsAndActor(entity, isDespawned = false) {
+  const memo = getMemoizedModsForEntity(entity);
+  if (memo.rareRows.length > 0 || memo.modRows.length > 0) {
+    withAccordion(
+      ImGui,
+      'ee_acc_mods',
+      'Mods & Affixes',
+      { tone: 'gold', badge: memo.rareRows.length || undefined },
+      () => {
+        for (let i = 0; i < memo.rareRows.length; i++) {
+          const mr = memo.rareRows[i];
+          if (mr.badge) {
+            statusBadge(ImGui, mr.badge, mr.tone);
+            ImGui.sameLine(0, 6);
+          }
+          drawWrappedColored(mr.col, mr.text);
+        }
+        for (let i = 0; i < memo.modRows.length; i++) {
+          drawWrappedColored(PALETTE.textMuted, memo.modRows[i]);
+        }
+      }
+    );
+  }
+
+  const canLiveRead = !isDespawned && isExplorerMemorySafe();
+  const liveActor = canLiveRead ? selectedLiveActor : null;
+  const liveFreeze = canLiveRead ? selectedLiveFreeze : null;
+  const actId = entity.currentActionId ?? entity.actionId;
+  const actName = entity.actionSkillName || entity.currentActionName || entity.actionName || '';
+  const hasActState =
+    entity.hasActiveAction !== undefined ||
+    entity.isAnimationPlaying !== undefined ||
+    entity.isAttacking !== undefined ||
+    entity.isMoving !== undefined;
+  const hasActor =
+    Boolean(liveActor) ||
+    Boolean(liveFreeze && liveFreeze.isValid) ||
+    Boolean(entity.animationName) ||
+    actId !== undefined ||
+    Boolean(actName) ||
+    hasActState ||
+    (Array.isArray(entity.activeSkills) && entity.activeSkills.length > 0);
+  if (hasActor) {
+    withAccordion(ImGui, 'ee_acc_actor', 'Actor & Animation', { tone: 'cyan' }, () => {
+      if (entity.animationName) drawWrappedColored(null, escImGui(`Animation: ${entity.animationName}`));
+      if (actId !== undefined || actName) {
+        drawWrappedColored(null, escImGui(`Action ID: ${actId !== undefined ? actId : '-'} (${actName || '-'})`));
+      }
+      if (liveActor) {
+        const flagsHex = `0x${(liveActor.actionFlags >>> 0).toString(16).toUpperCase()}`;
+        drawWrappedColored(
+          null,
+          escImGui(
+            `Live Actor (+0x8D0): animId=${liveActor.animId} | flags=${flagsHex} | UsingAbility=${liveActor.isUsingAbility ? 'Y' : 'N'} Moving=${liveActor.isMoving ? 'Y' : 'N'} Dead=${liveActor.isDead ? 'Y' : 'N'}`
+          )
+        );
+      }
+      if (liveFreeze && liveFreeze.isValid) {
+        const primedTag = liveFreeze.primed ? ' [PRIMED]' : '';
+        drawWrappedColored(
+          null,
+          escImGui(
+            `Freeze / Poise (+0x510): ${liveFreeze.current} / ${liveFreeze.threshold} (${liveFreeze.buildupPct}%)${primedTag}`
+          )
+        );
+      }
+      if (hasActState) {
+        const activeNow = Boolean(entity.hasActiveAction ?? entity.isAttacking ?? liveActor?.isUsingAbility ?? false);
+        const animNow = Boolean(entity.isAnimationPlaying ?? entity.isMoving ?? liveActor?.isMoving ?? false);
+        ImGui.text(`Active Action: ${activeNow ? 'Yes' : 'No'} | Anim Playing: ${animNow ? 'Yes' : 'No'}`);
+      }
+      if (Array.isArray(entity.activeSkills) && entity.activeSkills.length > 0) {
+        ImGui.textDisabled(`Active Skills (${entity.activeSkills.length}):`);
+        for (let i = 0; i < entity.activeSkills.length && i < 12; i++) {
+          const sk = entity.activeSkills[i];
+          drawWrappedColored(null, escImGui(`  - ${formatActiveSkillLine(sk)}`));
+        }
+      }
+    });
+  }
+}
+
+function getMemoizedBuffRows(entity, list) {
+  if (_eeBuffsMemo.entity === entity) return _eeBuffsMemo.rows;
+  const rows = [];
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (!b) continue;
+    const disp = getBuffDisplayName(b.name || 'buff');
+    const tLeft = Number(b.timeLeft) || 0;
+    const tTot = Number(b.totalTime) || 0;
+    const charges = Number(b.charges) || 0;
+    const metaParts = [];
+    if (tLeft > 0 && tLeft < 100000) metaParts.push(`${tLeft.toFixed(1)}/${tTot.toFixed(1)}s`);
+    if (charges > 0) metaParts.push(`x${charges}`);
+    if (b.buffType !== undefined) metaParts.push(`type=${b.buffType}`);
+    if (b.sourceId) metaParts.push(`src=#${b.sourceId}`);
+    if (typeof b.flaskSlot === 'number' && b.flaskSlot >= 0 && b.flaskSlot < 5) {
+      metaParts.push(`flask=${b.flaskSlot + 1}`);
+    }
+    rows.push({
+      isDebuff: b.buffType === 2 || b.buffType === 5,
+      disp: escImGui(disp),
+      meta: escImGui(`  ${b.name || ''}${metaParts.length ? ' | ' + metaParts.join(', ') : ''}`),
+    });
+  }
+  _eeBuffsMemo = { entity, rows };
+  return rows;
+}
+
+function drawDetailsBuffs(entity) {
+  const list = Array.isArray(entity.buffs) ? entity.buffs : [];
+  const count = entity.buffsCount ?? list.length;
+  if (entity.buffsCount === undefined && list.length === 0) return;
+
+  withAccordion(ImGui, 'ee_acc_buffs', 'Buffs & Effects', { tone: 'emerald', badge: count }, () => {
+    if (list.length === 0) {
+      ImGui.textDisabled(`Count: ${count} (buff array empty)`);
+      return;
+    }
+    const rows = getMemoizedBuffRows(entity, list);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      ImGui.textColored(r.isDebuff ? PALETTE.crimson : PALETTE.emerald, r.disp);
+      drawWrappedColored(PALETTE.textDim, r.meta);
+    }
+  });
+}
+
+function drawDetailsStats(entity) {
+  const itemStats = Array.isArray(entity.statsFromItems) ? entity.statsFromItems : [];
+  const buffStats = Array.isArray(entity.statsFromBuffs) ? entity.statsFromBuffs : [];
+  if (entity.currentWeaponIndex === undefined && itemStats.length === 0 && buffStats.length === 0) return;
+
+  withAccordion(
+    ImGui,
+    'ee_acc_stats',
+    'Entity Stats',
+    { tone: 'gold', badge: itemStats.length + buffStats.length, defaultOpen: false },
+    () => {
+      _statLoadRequested = true;
+      if (entity.currentWeaponIndex !== undefined) {
+        ImGui.text(`Weapon Set: ${(Number(entity.currentWeaponIndex) || 0) + 1}`);
+      }
+      const statSearch = uiSearchBox(ImGui, '##ee_stat_search', statFilterText, 'Filter stats by name or ID...');
+      if (statSearch.changed) statFilterText = statSearch.value;
+      const sq = statFilterText.trim().toLowerCase();
+      if (_statListMemo.entity !== entity || _statListMemo.sq !== sq || _statListMemo.loaded !== statNamesLoaded) {
+        const buildFormatted = (list) => {
+          const out = [];
+          for (let i = 0; i < list.length && out.length < 100; i++) {
+            const st = list[i];
+            if (!st) continue;
+            const nm = getStatName(st.key);
+            if (sq && !nm.toLowerCase().includes(sq) && !String(st.key).includes(sq)) continue;
+            out.push(`  ${escImGui(nm)} (#${st.key}): ${st.value}`);
+          }
+          return out;
+        };
+        _statListMemo = {
+          entity,
+          sq,
+          loaded: statNamesLoaded,
+          itemRows: buildFormatted(itemStats),
+          buffRows: buildFormatted(buffStats),
+        };
+      }
+
+      const renderMemoList = (title, rawLen, rows) => {
+        if (!rawLen) return;
+        ImGui.textColored(PALETTE.gold, `${title} (${rawLen})`);
+        for (let i = 0; i < rows.length; i++) {
+          drawWrappedColored(null, rows[i]);
+        }
+      };
+
+      if (itemStats.length > 0 || buffStats.length > 0) {
+        renderMemoList('Item / Base Stats', itemStats.length, _statListMemo.itemRows);
+        renderMemoList('Buff Stats', buffStats.length, _statListMemo.buffRows);
+      } else {
+        ImGui.textDisabled('No item or buff stats reported.');
+      }
+    }
+  );
+}
+
+function drawDetailsComponents(entity, isDespawned = false) {
+  const addr = Number(entity?.address) || 0;
+  if (!addr) return;
+  const canLiveRead = !isDespawned && isExplorerMemorySafe() && isUserPtr(addr);
+  withAccordion(ImGui, 'ee_acc_comps', 'Native Components (dumpEntityComponents)', { tone: 'violet' }, () => {
+    if (
+      uiButton(ImGui, 'Read Components##ee_dump_comp', {
+        variant: 'secondary',
+        tone: 'violet',
+        compact: true,
+        disabled: !canLiveRead,
+        tooltip: canLiveRead
+          ? 'Calls poe2.dumpEntityComponents(entityAddr) once on demand.'
+          : 'Disabled while entity is despawned or area is loading.',
+      })
+    ) {
+      if (canLiveRead) {
+        try {
+          const api = getRawApi();
+          if (api && typeof api.dumpEntityComponents === 'function') {
+            selectedComponents = api.dumpEntityComponents(addr) || {};
+            selectedComponentsAddr = addr;
+          }
+        } catch (_) {
+          selectedComponents = {};
+        }
+      }
+    }
+    if (selectedComponents && selectedComponentsAddr === addr) {
+      const names = Object.keys(selectedComponents);
+      ImGui.textDisabled(`${names.length} component(s):`);
+      for (let i = 0; i < names.length; i++) {
+        const nm = names[i];
+        drawWrappedColored(null, escImGui(`  ${nm}: ${formatAddrHex(selectedComponents[nm])}`));
+      }
+    }
+  });
+}
+
+function drawEntityDetails(row, isDespawned) {
+  const entity =
+    (!isDespawned && selectedFullEntity && sameEntityIdentity(selectedFullEntity, row)
+      ? selectedFullEntity
+      : row.entity) || row;
+  drawDetailsSummary(row, entity, isDespawned);
+  ImGui.spacing();
+  drawDetailsPosition(row, entity);
+  drawDetailsLifeAndStatus(entity);
+  drawDetailsItemAndChest(entity);
+  drawDetailsModsAndActor(entity, isDespawned);
+  drawDetailsBuffs(entity);
+  drawDetailsStats(entity);
+  drawDetailsComponents(entity, isDespawned);
+}
+
+function drawFiltersSection() {
+  withAccordion(ImGui, 'ee_acc_filters', 'Filters & Categories', { tone: 'cyan', defaultOpen: true }, () => {
+    const srch = uiSearchBox(
+      ImGui,
+      '##ee_entity_search',
+      filterText,
+      'Search entities by name, metadata path, renderName, category, or hex address...'
+    );
+    if (srch.changed) {
+      filterText = srch.value;
+      listDirty = true;
+    }
+
+    const qRes = uiChipGroup(ImGui, 'ee_quick_chips', QUICK_FILTER_CHIPS, quickFlags, { multi: true, tone: 'gold' });
+    if (qRes.changed) listDirty = true;
+
+    const cRes = uiChipGroup(ImGui, 'ee_cat_chips', CATEGORY_CHIPS, categoryFilters, { multi: true, tone: 'cyan' });
+    if (cRes.changed) listDirty = true;
+  });
+}
+
+function drawEntityRowTags(entity) {
+  let drew = false;
+  if (entity.healthMax !== undefined && entity.healthMax > 0) {
+    const hpCur = entity.healthCurrent ?? 0;
+    const isLiving = entity.isAlive !== false && entity.isDead !== true && hpCur > 0;
+    const hpCol = !isLiving
+      ? PALETTE.textMuted
+      : hpCur < entity.healthMax * 0.3
+        ? PALETTE.crimson
+        : hpCur < entity.healthMax * 0.7
+          ? PALETTE.amber
+          : PALETTE.emerald;
+    ImGui.textColored(hpCol, `${hpCur}/${entity.healthMax}`);
+    drew = true;
+  }
+  const hasImm =
+    entity.cannotBeDamaged ||
+    entity.isHiddenMonster ||
+    entity.cannotBeDamagedOutsideRadius ||
+    entity.cannotBeDamagedByNonPlayer;
+  if (hasImm) {
+    if (drew) ImGui.sameLine(0, 4);
+    statusBadge(ImGui, 'IMM', 'err');
+    drew = true;
+  }
+  const rar = entity.worldItemRarity !== undefined ? entity.worldItemRarity : entity.rarity;
+  if (rar !== undefined && rar > 0) {
+    if (drew) ImGui.sameLine(0, 4);
+    const rInfo = getRarityInfo(rar);
+    ImGui.textColored(rInfo.color, `[${rInfo.name[0]}]`);
+    drew = true;
+  }
+  if (!drew) ImGui.textDisabled('-');
+}
+
+function drawEntityTablePane(now) {
+  if (!entities.length) {
+    uiEmptyState(
+      ImGui,
+      'No Entities Match Filters',
+      'Adjust category or quick filter chips, or enter an active area.',
+      {
+        id: 'ee_tbl_empty',
+        icon: 'star',
+      }
+    );
     return;
   }
 
-  // Player info header
-  if (player) {
-    // Debug: log player data once
-    if (!globalThis.playerDebugLogged) {
-      console.log('[EntityExplorer] Player data:');
-      console.log('  playerName:', player.playerName);
-      console.log('  level:', player.level);
-      console.log('  gridX:', player.gridX);
-      console.log('  gridY:', player.gridY);
-      console.log('  healthCurrent:', player.healthCurrent);
-      console.log('  healthMax:', player.healthMax);
-      console.log('  name (path):', player.name);
-      globalThis.playerDebugLogged = true;
+  const TF = ImGui.TableFlags;
+  const TCF = ImGui.TableColumnFlags;
+  const compactTbl = isEmbeddedWindowMode() || getEffectiveAvailWidth(ImGui, 460) < 460;
+  const tblFlags =
+    (TF?.Resizable ?? 0) |
+    (TF?.RowBg ?? 0) |
+    (TF?.BordersInnerH ?? 0) |
+    (TF?.NoSavedSettings ?? 16) |
+    (TF?.ScrollY ?? 33554432) |
+    (compactTbl ? (TF?.ScrollX ?? 16777216) : 0) |
+    (TF?.SizingStretchProp ?? 24576);
+  const selFlags = ImGui.SelectableFlags?.SpanAllColumns ?? 2;
+
+  withTable(ImGui, '##ee_entities_table', 5, tblFlags, 0, 0, () => {
+    if (typeof ImGui.tableSetupScrollFreeze === 'function') {
+      ImGui.tableSetupScrollFreeze(0, 1);
+    }
+    const sort = uiSortableTableHeader(
+      ImGui,
+      'ee_tbl_sort',
+      [
+        { id: 'name', label: 'Name', flags: TCF?.WidthStretch ?? 8 },
+        { id: 'type', label: 'Category', flags: TCF?.WidthFixed ?? 16, width: compactTbl ? 62 : 78 },
+        { id: 'distance', label: 'Dist', flags: TCF?.WidthFixed ?? 16, width: compactTbl ? 38 : 48 },
+        { id: 'los', label: 'LoS', flags: TCF?.WidthFixed ?? 16, width: compactTbl ? 34 : 44 },
+        { id: 'hp', label: 'HP / Tags', flags: TCF?.WidthFixed ?? 16, width: compactTbl ? 90 : 118 },
+      ],
+      null,
+      { defaultColIdx: 2, defaultAsc: true }
+    );
+
+    let sorted;
+    if (
+      _eeTableSortMemo.entities === entities &&
+      _eeTableSortMemo.colIdx === sort.colIdx &&
+      _eeTableSortMemo.asc === sort.asc
+    ) {
+      sorted = _eeTableSortMemo.sorted;
+    } else {
+      sorted = sort.sort(entities, {
+        name: (r) => r.shortName,
+        type: (r) => r.category,
+        distance: (r) => r.distance,
+        los: (r) => (r.losChecked ? (r.inLineOfSight ? 0 : 1) : 2),
+        hp: (r) => r.entity.healthMax || 0,
+      });
+      _eeTableSortMemo = { entities, colIdx: sort.colIdx, asc: sort.asc, sorted };
     }
 
-    const playerName = player.playerName || player.name || 'Unknown';
-    const playerLevel = player.level !== undefined ? player.level : '?';
-    const gridX = player.gridX !== undefined ? player.gridX.toFixed(0) : '?';
-    const gridY = player.gridY !== undefined ? player.gridY.toFixed(0) : '?';
+    const visibleCount = Math.min(sorted.length, MAX_TABLE_ROWS);
+    for (let idx = 0; idx < visibleCount; idx++) {
+      const row = sorted[idx];
+      const entity = row.entity;
+      const isSelected = sameEntityIdentity(row, selectedEntity);
 
-    ImGui.textColored([0.4, 1.0, 0.4, 1.0], `Player: ${playerName}`);
-    ImGui.sameLine();
-    ImGui.text(`Level ${playerLevel}`);
-    ImGui.sameLine();
-    ImGui.text(`(${gridX}, ${gridY})`);
+      ImGui.tableNextRow();
 
-    if (player.healthMax && player.healthMax > 0) {
-      ImGui.sameLine();
-      ImGui.text(`HP: ${player.healthCurrent}/${player.healthMax}`);
-    }
-  } else {
-    ImGui.textColored([1.0, 0.5, 0.5, 1.0], "Not in game");
-  }
-
-  ImGui.separator();
-
-  // Controls
-  if (ImGui.collapsingHeader("Filters & Settings", ImGui.TreeNodeFlags.DefaultOpen)) {
-    // Quick filter toggles (using buttons since checkbox needs MutableVariable)
-    const aliveColor = showOnlyAlive ? [0.2, 0.8, 0.2, 1.0] : [0.3, 0.3, 0.3, 1.0];
-    ImGui.pushStyleColor(ImGui.Col.Button, aliveColor);
-    if (ImGui.button(showOnlyAlive ? '[X] Alive Only' : '[ ] Alive Only')) {
-      showOnlyAlive = !showOnlyAlive;
-    }
-    ImGui.popStyleColor(1);
-
-    ImGui.sameLine();
-    const targetableColor = showOnlyTargetable ? [0.2, 0.8, 0.2, 1.0] : [0.3, 0.3, 0.3, 1.0];
-    ImGui.pushStyleColor(ImGui.Col.Button, targetableColor);
-    if (ImGui.button(showOnlyTargetable ? '[X] Targetable' : '[ ] Targetable')) {
-      showOnlyTargetable = !showOnlyTargetable;
-    }
-    ImGui.popStyleColor(1);
-
-    ImGui.sameLine();
-    const itemsColor = showOnlyItems ? [0.2, 0.8, 0.2, 1.0] : [0.3, 0.3, 0.3, 1.0];
-    ImGui.pushStyleColor(ImGui.Col.Button, itemsColor);
-    if (ImGui.button(showOnlyItems ? '[X] Items Only' : '[ ] Items Only')) {
-      showOnlyItems = !showOnlyItems;
-    }
-    ImGui.popStyleColor(1);
-
-    ImGui.sameLine();
-    const losColor = showOnlyInLoS ? [0.2, 0.8, 0.2, 1.0] : [0.3, 0.3, 0.3, 1.0];
-    ImGui.pushStyleColor(ImGui.Col.Button, losColor);
-    if (ImGui.button(showOnlyInLoS ? '[X] In LoS' : '[ ] In LoS')) {
-      showOnlyInLoS = !showOnlyInLoS;
-    }
-    ImGui.popStyleColor(1);
-
-    ImGui.separator();
-
-    // Category filters
-    ImGui.text("Categories:");
-    const categories = Object.keys(categoryFilters);
-    for (let i = 0; i < categories.length; i++) {
-      const cat = categories[i];
-      const isEnabled = categoryFilters[cat];
-      const color = isEnabled ? [0.2, 0.6, 0.2, 1.0] : [0.4, 0.2, 0.2, 1.0];
-      ImGui.pushStyleColor(ImGui.Col.Button, color);
-      if (ImGui.button(`${isEnabled ? '[X]' : '[ ]'} ${cat}##catfilter`)) {
-        categoryFilters[cat] = !isEnabled;
+      ImGui.tableSetColumnIndex(0);
+      const safeShort = rawDrawText(row.shortName || '<unnamed>').replace(/##/g, '#');
+      const rowLabel = `${safeShort}##ee_row_${row.address || row.id || idx}_${idx}`;
+      if (safeSelectable(ImGui, rowLabel, isSelected, selFlags)) {
+        selectedEntity = row;
+        selectedFullAt = 0;
       }
-      ImGui.popStyleColor(1);
-      if ((i + 1) % 4 !== 0) ImGui.sameLine();
-    }
 
-  }
+      ImGui.tableSetColumnIndex(1);
+      ImGui.textColored(getCategoryColor(row.category), escImGui(row.category));
 
-  ImGui.separator();
-
-  // Entity count and sort controls
-  ImGui.text(`Entities: ${entities.length}`);
-  ImGui.sameLine();
-  ImGui.text("Sort by:");
-  ImGui.sameLine();
-
-  const sortOptions = ['name', 'distance', 'type', 'health', 'rarity'];
-  for (const opt of sortOptions) {
-    if (sortColumn === opt) {
-      ImGui.pushStyleColor(ImGui.Col.Button, [0.2, 0.6, 0.2, 1.0]);
-    }
-    if (ImGui.button(opt.charAt(0).toUpperCase() + opt.slice(1))) {
-      if (sortColumn === opt) {
-        sortAscending = !sortAscending;
+      ImGui.tableSetColumnIndex(2);
+      if (row.hasPosition && row.distance < 999990) {
+        ImGui.textColored(row.distance < 30 ? PALETTE.crimson : PALETTE.textSecondary, row.distance.toFixed(0));
       } else {
-        sortColumn = opt;
-        sortAscending = true;
+        ImGui.textDisabled('-');
       }
-    }
-    if (sortColumn === opt) {
-      ImGui.popStyleColor(1);
-      ImGui.sameLine();
-      ImGui.text(sortAscending ? '^' : 'v');
-    }
-    ImGui.sameLine();
-  }
 
-  ImGui.newLine();
-  ImGui.separator();
-
-  // Split view: list on left, details on right
-  ImGui.beginChild("EntityList", {x: 500, y: 0}, ImGui.ChildFlags.Border);
-
-  // Table header
-  ImGui.textColored([0.7, 0.7, 0.7, 1.0], "Name");
-  ImGui.sameLine(220);
-  ImGui.textColored([0.7, 0.7, 0.7, 1.0], "Type");
-  ImGui.sameLine(300);
-  ImGui.textColored([0.7, 0.7, 0.7, 1.0], "Dist");
-  ImGui.sameLine(350);
-  ImGui.textColored([0.7, 0.7, 0.7, 1.0], "LoS");
-  ImGui.sameLine(400);
-  ImGui.textColored([0.7, 0.7, 0.7, 1.0], "HP");
-  ImGui.separator();
-
-  // Entity list
-  for (const entity of entities) {
-    const color = getCategoryColor(entity.category);
-    const isSelected = selectedEntity && selectedEntity.address === entity.address;
-
-    if (isSelected) {
-      ImGui.pushStyleColor(ImGui.Col.Button, [0.3, 0.3, 0.8, 1.0]);
-    }
-
-    // Clickable entity row
-    if (ImGui.button(`${entity.shortName}##${entity.address}`, {x: 210, y: 0})) {
-      selectedEntity = entity;
-    }
-
-    if (isSelected) {
-      ImGui.popStyleColor(1);
-    }
-
-    // Type
-    ImGui.sameLine(220);
-    ImGui.textColored(color, entity.category.substring(0, 7));
-
-    // Distance
-    ImGui.sameLine(300);
-    if (entity.hasPosition) {
-      const distColor = entity.distance < 30 ? [1.0, 0.3, 0.3, 1.0] : [0.7, 0.7, 0.7, 1.0];
-      ImGui.textColored(distColor, entity.distance.toFixed(0));
-    } else {
-      ImGui.textColored([0.4, 0.4, 0.4, 1.0], "-");
-    }
-
-    // Line of Sight indicator
-    ImGui.sameLine(350);
-    if (entity.hasPosition && entity.distance < 150) {
-      if (entity.inLineOfSight) {
-        ImGui.textColored([0.3, 1.0, 0.3, 1.0], "Yes");
+      ImGui.tableSetColumnIndex(3);
+      const cached = row.losChecked ? row : getCachedLoS(entity, now);
+      if (cached) {
+        ImGui.textColored(
+          cached.inLineOfSight ? PALETTE.emerald : PALETTE.crimson,
+          cached.inLineOfSight ? 'Yes' : 'No'
+        );
       } else {
-        ImGui.textColored([1.0, 0.3, 0.3, 1.0], "No");
+        ImGui.textDisabled('-');
       }
-    } else {
-      ImGui.textColored([0.4, 0.4, 0.4, 1.0], "-");
+
+      ImGui.tableSetColumnIndex(4);
+      drawEntityRowTags(entity);
     }
-
-    // Health (if available)
-    ImGui.sameLine(400);
-    if (entity.healthMax !== undefined) {
-      const hpColor = !entity.isAlive ? [0.5, 0.5, 0.5, 1.0] :
-                      entity.healthCurrent < entity.healthMax * 0.3 ? [1.0, 0.3, 0.3, 1.0] :
-                      entity.healthCurrent < entity.healthMax * 0.7 ? [1.0, 1.0, 0.3, 1.0] :
-                      [0.3, 1.0, 0.3, 1.0];
-      ImGui.textColored(hpColor, `${entity.healthCurrent}/${entity.healthMax}`);
-    } else {
-      ImGui.textColored([0.4, 0.4, 0.4, 1.0], "-");
-    }
-    
-    // Immunity indicator (if any immunity flag is set)
-    const hasImmunity = entity.cannotBeDamaged || entity.isHiddenMonster || 
-                        entity.cannotBeDamagedOutsideRadius || entity.cannotBeDamagedByNonPlayer;
-    if (hasImmunity) {
-      ImGui.sameLine();
-      ImGui.textColored([1.0, 0.3, 0.3, 1.0], "[IMM]");
-    }
-
-    // Item rarity indicator (prefer worldItemRarity for ground items)
-    const displayRarity = entity.worldItemRarity !== undefined ? entity.worldItemRarity : entity.rarity;
-    if (displayRarity !== undefined && displayRarity > 0) {
-      ImGui.sameLine();
-      const rarityInfo = getRarityInfo(displayRarity);
-      ImGui.textColored(rarityInfo.color, `[${rarityInfo.name[0]}]`);
-    }
-  }
-
-  ImGui.endChild();
-
-  // Details panel on right
-  ImGui.sameLine();
-  ImGui.beginChild("EntityDetails", {x: 0, y: 0}, ImGui.ChildFlags.Border);
-
-  if (selectedEntity) {
-    // Find fresh entity data by address (selectedEntity is cached, need live data)
-    const freshEntity = entities.find(e => e.address === selectedEntity.address);
-    if (freshEntity) {
-      selectedEntity = freshEntity;  // Update cache with fresh data
-      drawEntityDetails(freshEntity);
-    } else {
-      // Entity no longer exists, show stale data with warning
-      ImGui.textColored([1.0, 0.5, 0.0, 1.0], "(Entity may have despawned)");
-      drawEntityDetails(selectedEntity);
-    }
-  } else {
-    ImGui.textColored([0.5, 0.5, 0.5, 1.0], "Select an entity to view details");
-  }
-
-  ImGui.endChild();
-
-  ImGui.end();
+  });
 }
 
-// Export plugin
+let _lastExplorerUiDrawAt = 0;
+
+function onEnable() {
+  enabled = true;
+  ensureExplorerAreaSub();
+}
+
+function onTick() {
+  enabled = true;
+  if (typeof Plugins !== 'undefined' && typeof Plugins.isUiVisible === 'function' && !Plugins.isUiVisible()) {
+    return;
+  }
+  const now = Date.now();
+  if (_lastExplorerUiDrawAt === 0 || (now >= _lastExplorerUiDrawAt && now - _lastExplorerUiDrawAt > 1000)) {
+    return;
+  }
+  updateEntities(false);
+}
+
+function onDrawUI() {
+  if (typeof Plugins !== 'undefined' && typeof Plugins.isUiVisible === 'function' && !Plugins.isUiVisible()) {
+    return;
+  }
+
+  const isPreviewOff = isEmbeddedWindowMode() && hasSuiteModule(PLUGIN_NAME) && !isSuiteModuleEnabled(PLUGIN_NAME);
+  if (!isPreviewOff) {
+    _lastExplorerUiDrawAt = Date.now();
+    ensureExplorerAreaSub();
+    if (isExplorerMemorySafe() && (lastEntityRefreshAt === 0 || listDirty)) {
+      updateEntities(false);
+    }
+  }
+
+  if (!isEmbeddedWindowMode()) {
+    const winSize = { x: 900, y: 660 };
+    const clampedPos = clampWindowToViewport(ImGui, { x: 220, y: 36 }, winSize);
+    setStandaloneWindowHints(ImGui, { size: winSize, pos: clampedPos, cond: ImGui.Cond?.FirstUseEver ?? 4 });
+  }
+
+  withTheme(ImGui, () => {
+    withWindow(ImGui, 'Entity Explorer', null, ImGui.WindowFlags.None, () => {
+      const player = isExplorerMemorySafe() ? POE2Cache.getLocalPlayer() : null;
+      if (!isEmbeddedWindowMode()) {
+        gradientHeaderBar(ImGui, 'Entity Explorer & Inspector', {
+          tone: 'gold',
+          badge: POE2Cache.inLoadingTransition ? 'LOADING' : `${entities.length} ENTITIES`,
+          badgeTone: POE2Cache.inLoadingTransition ? 'warn' : 'cyan',
+        });
+        const docked =
+          typeof Plugins !== 'undefined' && typeof Plugins.isDocked === 'function' && Plugins.isDocked(PLUGIN_NAME);
+        if (dockButton(ImGui, docked ? 'Undock' : 'Dock', docked)) {
+          try {
+            if (docked) Plugins.undock(PLUGIN_NAME);
+            else Plugins.dock(PLUGIN_NAME);
+          } catch (_) {}
+        }
+        ImGui.sameLine();
+      }
+      if (
+        uiButton(ImGui, 'Refresh##ee_ref', {
+          variant: 'secondary',
+          tone: 'cyan',
+          compact: true,
+          disabled: isPreviewOff,
+          tooltip: isPreviewOff ? 'Enable Entity Explorer to scan live entities.' : 'Force immediate entity rescan.',
+        })
+      ) {
+        updateEntities(true);
+      }
+      uiHelpMarker(
+        ImGui,
+        'Entity scanning runs in throttled onTick(). LoS/LoF is probed only for the selected entity or budgeted <=8/tick when In LoS filter is active.',
+        { sameLine: true }
+      );
+
+      ImGui.spacing();
+      uiKpiStrip(ImGui, 'ee_kpi', [
+        {
+          label: 'Visible / Total',
+          value: `${Math.min(entities.length, MAX_TABLE_ROWS)}/${entities.length}`,
+          tone: 'cyan',
+        },
+        {
+          label: 'Local Player',
+          value: player ? player.playerName || player.name || 'In Game' : 'Offline',
+          sub: player && Number.isFinite(player.gridX) ? `${Math.round(player.gridX)},${Math.round(player.gridY)}` : '',
+          tone: player ? 'ok' : 'err',
+        },
+        {
+          label: 'LoS Cache',
+          value: String(_losCache.size),
+          sub: quickFlags.los ? (_losPendingCount > 0 ? 'Scanning LoS...' : 'Filtered') : 'Lazy',
+          tone: quickFlags.los ? 'amber' : 'muted',
+        },
+        {
+          label: 'Stat DB',
+          value: statNamesLoaded ? String(statNamesCount) : 'Lazy',
+          tone: statNamesLoaded ? 'gold' : 'muted',
+        },
+      ]);
+
+      ImGui.spacing();
+      drawFiltersSection();
+      gradientDivider(ImGui, { tone: 'gold', spacingY: 4 });
+
+      const avail =
+        typeof ImGui.getContentRegionAvail === 'function' ? ImGui.getContentRegionAvail() : { x: 860, y: 400 };
+      const availW = Number(avail?.x) > 0 ? Number(avail.x) : 860;
+      const stackVertical = isEmbeddedWindowMode() || availW < 680;
+      const now = Date.now();
+
+      const drawDetailsPaneBody = () => {
+        if (!selectedEntity) {
+          uiEmptyState(
+            ImGui,
+            'No Entity Selected',
+            stackVertical
+              ? 'Click any entity row above to inspect Render, Life, Mods, Actor, Buffs, Stats & Components.'
+              : 'Click any entity row on the left to inspect Render, Life, Mods, Actor, Buffs, Stats & Components.',
+            { id: 'ee_det_empty', icon: 'star' }
+          );
+          return;
+        }
+        const freshRow = entities.find((r) => sameEntityIdentity(r, selectedEntity));
+        if (freshRow) {
+          selectedEntity = freshRow;
+          drawEntityDetails(freshRow, false);
+        } else {
+          withCard(ImGui, 'ee_despawn_warn', { tone: 'warn' }, () => {
+            statusBadge(ImGui, 'DESPAWNED', 'warn');
+            if (!stackVertical) ImGui.sameLine();
+            drawWrappedColored(PALETTE.textDim, 'Showing last snapshot (no live raycasts or reads)');
+          });
+          drawEntityDetails(selectedEntity, true);
+        }
+      };
+
+      if (stackVertical) {
+        withChild(ImGui, 'EntityList', 0, 220, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+          drawEntityTablePane(now);
+        });
+        ImGui.spacing();
+        withChild(ImGui, 'EntityDetails', 0, 280, ImGui.ChildFlags?.Border ?? 1, 0, drawDetailsPaneBody);
+      } else {
+        const leftW = Math.max(280, Math.floor(availW * 0.54));
+        const leftChildFlags = (ImGui.ChildFlags?.Border ?? 1) | (ImGui.ChildFlags?.ResizeX ?? 4);
+        withChild(ImGui, 'EntityList', leftW, 0, leftChildFlags, 0, () => {
+          drawEntityTablePane(now);
+        });
+        ImGui.sameLine();
+        withChild(ImGui, 'EntityDetails', 0, 0, ImGui.ChildFlags?.Border ?? 1, 0, drawDetailsPaneBody);
+      }
+    });
+  });
+}
+
+function onDisable() {
+  enabled = false;
+  _lastExplorerUiDrawAt = 0;
+  teardownExplorerAreaSub();
+  resetExplorerAreaCaches();
+  lastEntityRefreshAt = 0;
+}
+
 export const entityExplorerPlugin = {
-  onDraw: onDraw
+  onEnable,
+  onTick,
+  onDrawUI,
+  onDisable,
+  _internal: {
+    getCategory,
+    formatActiveSkillLine,
+    formatModFieldValue,
+    resolveEntityUniqueDisplay,
+    buildEntityJsonSnapshot,
+    updateEntities,
+    getCachedLoS,
+    setQuickFlag: (k, v) => {
+      quickFlags[k] = !!v;
+      listDirty = true;
+    },
+    setSelectedEntity: (row) => {
+      selectedEntity = row;
+    },
+    getState: () => ({
+      enabled,
+      entities: entities.slice(),
+      losCacheSize: _losCache.size,
+      statNamesLoaded,
+      quickFlags: { ...quickFlags },
+    }),
+  },
 };
-
-console.log("Entity Explorer plugin loaded");
-

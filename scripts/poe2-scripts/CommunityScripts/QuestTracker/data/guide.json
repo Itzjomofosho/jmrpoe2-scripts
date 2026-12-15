@@ -592,6 +592,7 @@
       "(img:quest_2) navali: (quest:tattoo_of_hinekora)",
       "twinkrun: optional: makoru (ship): areaidg4_13 ;; plunder's point",
       "leaguestart: makoru (ship): areaidg4_13 ;; plunder's point",
+      "optional: makoru (ship): areaidg4_9 ;; isle of decay",
       "(hint)__ clear expedition || enter (img:arena) post",
       "makoru (ship): areaidg4_8b ;; arastas (hostile)"
     ],
@@ -628,7 +629,135 @@
       "(img:quest_2) tavakai || (img:portal) areaidg4_town ;; kingsmarch"
     ],
     [
-      "<the_act-tracker_ends_here>"
+      "(img:quest_2) speak with tavakai in kingsmarch",
+      "(img:quest_2) doryani & makoru (ship): sail to areaidg5_1 ;; oriath harbour"
+    ]
+  ],
+  [
+    [
+      "clear areaidg5_1 ;; oriath harbour",
+      "(hint)_ push inland along the docks",
+      "enter areaidg5_2 ;; slums of theopolis"
+    ],
+    [
+      "activate (img:waypoint) in areaidg5_2 ;; slums of theopolis",
+      "locate the rebel entrance -> areaidg5_town ;; the hideaway"
+    ],
+    [
+      "leaguestart: optional: check vendors in areaidg5_town ;; the hideaway",
+      "(img:quest_2) speak with rebel leaders",
+      "enter areaidg5_3_1 ;; the cisterns"
+    ],
+    [
+      "navigate areaidg5_3_1 ;; the cisterns",
+      "optional: clear (img:checkpoint) side ambush for (img:skill2)",
+      "ascend into areaidg5_5 ;; plaza of patrons"
+    ],
+    [
+      "activate (img:waypoint) in areaidg5_5 ;; plaza of patrons",
+      "optional: enter areaidg5_4 ;; den of pleasure (lv 59 side boss)",
+      "proceed to areaidg5_6 ;; the grand arena"
+    ],
+    [
+      "fight through areaidg5_6 ;; the grand arena",
+      "defeat the arena champion -> unlock (img:checkpoint)",
+      "enter areaidg5_7 ;; eternal pantheon"
+    ],
+    [
+      "activate (img:waypoint) in areaidg5_7 ;; eternal pantheon",
+      "clear the sanctuary guardians -> (quest:pantheon_relic)",
+      "enter areaidg5_8_1 ;; the hallowed tombs"
+    ],
+    [
+      "explore areaidg5_8_1 ;; the hallowed tombs",
+      "optional: descend into areaidg5_8_2 ;; blighted crypt (boss reward)",
+      "exit to areaidg5_9 ;; gardens of cecilia"
+    ],
+    [
+      "cross areaidg5_9 ;; gardens of cecilia",
+      "defeat the garden warden at (img:checkpoint)",
+      "enter areaidg5_10 ;; fallen estates"
+    ],
+    [
+      "search areaidg5_10 ;; fallen estates",
+      "optional: clear estate vault for (img:regal) / (img:exa)",
+      "breach areaidg5_11 ;; estate of the high templar"
+    ],
+    [
+      "storm areaidg5_11 ;; estate of the high templar",
+      "kill the high templar lieutenant -> (quest:templar_seal)",
+      "descend into areaidg5_12 ;; the undercroft"
+    ],
+    [
+      "traverse areaidg5_12 ;; the undercroft",
+      "enter areaidg5_13 ;; cradle of the nine"
+    ],
+    [
+      "defeat the guardians in areaidg5_13 ;; cradle of the nine",
+      "claim permanent reward -> (img:portal) areaidg5_town ;; the hideaway"
+    ],
+    [
+      "(img:quest_2) turn in quests at areaidg5_town ;; the hideaway",
+      "(img:waypoint) advance to areaidg5_14 ;; the procession hall"
+    ],
+    [
+      "push through areaidg5_14 ;; the procession hall",
+      "climb into areaidg5_15 ;; noble terraces",
+      "open the gate to areaidg5_16 ;; square of the saviour"
+    ],
+    [
+      "defeat the act 5 pinnacle boss in areaidg5_16 ;; square of the saviour",
+      "(img:quest_2) enter the rift -> areaidg6_town ;; all that remains"
+    ]
+  ],
+  [
+    [
+      "arrive at areaidg6_town ;; all that remains",
+      "(img:quest_2) speak with the survivors & activate (img:waypoint)",
+      "enter areaidg6_1 ;; corrupted expanse"
+    ],
+    [
+      "activate (img:waypoint) in areaidg6_1 ;; corrupted expanse",
+      "(hint)_ central hub linking the 4 dream wings",
+      "enter areaidg6_2 ;; asala's dream"
+    ],
+    [
+      "clear areaidg6_2 ;; asala's dream",
+      "defeat the nightmare avatar -> (quest:asala_fragment)",
+      "(img:portal) return to areaidg6_1 ;; corrupted expanse"
+    ],
+    [
+      "enter areaidg6_3 ;; doryani's dream",
+      "defeat the vaal echo -> (quest:doryani_fragment)",
+      "(img:portal) return to areaidg6_1 ;; corrupted expanse"
+    ],
+    [
+      "enter areaidg6_4 ;; tavakai's dream",
+      "defeat the karui echo -> (quest:tavakai_fragment)",
+      "(img:portal) return to areaidg6_1 ;; corrupted expanse"
+    ],
+    [
+      "enter areaidg6_5 ;; oriana's dream (lv 63)",
+      "defeat the final dream warden -> (quest:oriana_fragment)",
+      "(img:portal) return to areaidg6_town ;; all that remains"
+    ],
+    [
+      "(img:quest_2) turn in dream fragments at areaidg6_town ;; all that remains",
+      "leaguestart: cap resistances & check flasks before the beast",
+      "(img:waypoint) areaidg6_1 -> unlock areaidg6_6_1 ;; domain of the beast"
+    ],
+    [
+      "fight through areaidg6_6_1 ;; domain of the beast (lv 64)",
+      "activate final (img:checkpoint) before the boss arena",
+      "enter areaidg6_6_2 ;; nexus of nightmare"
+    ],
+    [
+      "defeat the beast in areaidg6_6_2 ;; nexus of nightmare",
+      "(img:quest_2) speak with doryani -> unlock endgame atlas"
+    ],
+    [
+      "arrive at areaidg_endgame_town ;; the ziggurat refuge",
+      "campaign complete! open the atlas map device to begin waystones"
     ]
   ]
 ]

@@ -1,221 +1,522 @@
-/**
- * ui_tree.js — JS toolkit for navigating PoE2's UI tree + game structs.
- *
- * Built on the native exploration primitives added 2026-06-02 (REQUIRES a DLL rebuild from that
- * date or later): poe2.getInGameState(), getUiRoot(), getAreaInstance(), readWideString(addr),
- * readWideStringPtr(addr), readCString(addr), plus the existing readMemory().
- *
- * With these you can read ANY UI panel / game struct from JS without new native code.
- * See docs/js_api_quest_area_transitions_RE.md for the verified offsets used below.
- *
- * Pass your POE2 instance (`const poe2 = new POE2()`) to each function.
- */
+import {
+  OFFSETS,
+  isUserPtr,
+  isInGameMemorySafe,
+  r64,
+  ri32,
+  ru32,
+  ru16,
+  ru8,
+  getGameUi,
+  readStdWString,
+  readControlName,
+  findControlByName,
+  resolveComponent,
+  readAreaTransitionDestRow,
+} from './core/offsets.js';
+import { WORLD_AREA_GRAPH } from './generated/world_areas_db.js';
 
-// ── UI element layout (verified) ──
-//   children StdVector {first,last} @ element +0x10 / +0x18 (8-byte child pointers)
-//   visibility flag @ element +0x168, bit 0x0B
-//   text: objectives panel uses Text16Ptr @ +0x570; label elements use +0x378
+export { getGameUi, readControlName, findControlByName };
 
-export function uiRoot(poe2) { return poe2.getUiRoot ? (poe2.getUiRoot() || 0) : 0; }
+const _hasOwnGraph = Object.prototype.hasOwnProperty;
+
+export function gateTransitionRowIndex(rowIdx, currentAreaId) {
+  const idx = Number(rowIdx);
+  if (!Number.isInteger(idx) || idx < 0) return -1;
+  const cur = String(currentAreaId || '');
+  if (!cur || !_hasOwnGraph.call(WORLD_AREA_GRAPH, cur)) return -1;
+  const conns = WORLD_AREA_GRAPH[cur].connections;
+  if (!conns || idx >= conns.length || !conns[idx]) return -1;
+  return idx;
+}
+
+export function isTransitionRowIndexValidated(rowIdx, currentAreaId, destinationAreaId) {
+  const idx = gateTransitionRowIndex(rowIdx, currentAreaId);
+  const dest = String(destinationAreaId || '');
+  if (idx < 0 || !dest) return false;
+  return WORLD_AREA_GRAPH[String(currentAreaId)].connections[idx] === dest;
+}
+
+const MAX_COMPONENT_BUCKETS = 256;
+
+export function uiRoot(poe2) {
+  return getGameUi(poe2);
+}
 
 export function uiChildren(poe2, el) {
   const out = [];
-  if (!el) return out;
-  const first = poe2.readMemory(el + 0x10, 'int64');
-  const last = poe2.readMemory(el + 0x18, 'int64');
-  if (first && last > first) {
-    let n = (last - first) / 8;
-    if (n > 500) n = 500;
-    for (let i = 0; i < n; i++) {
-      const c = poe2.readMemory(first + i * 8, 'int64');
-      if (c) out.push(c);
-    }
+  if (!poe2 || !isInGameMemorySafe(poe2) || !isUserPtr(el)) return out;
+  const first = r64(poe2, el + OFFSETS.UI.ChildrenFirst);
+  const last = r64(poe2, el + OFFSETS.UI.ChildrenLast);
+  if (!isUserPtr(first) || !isUserPtr(last) || last <= first) return out;
+  if (first % 8 !== 0 || last % 8 !== 0) return out;
+  const byteLen = last - first;
+  if (byteLen % 8 !== 0 || byteLen > 65536) return out;
+  let n = Math.floor(byteLen / 8);
+  if (n > 500) n = 500;
+  for (let i = 0; i < n; i++) {
+    const c = r64(poe2, first + i * 8);
+    if (isUserPtr(c)) out.push(c);
   }
   return out;
 }
 
-/** Navigate by child indices, e.g. uiNav(poe2, root, [22,7,1,3]). Returns 0 on bad index. */
 export function uiNav(poe2, root, idxs) {
   let cur = root;
-  for (const i of idxs) {
-    const ch = uiChildren(poe2, cur);
-    if (i < 0 || i >= ch.length) return 0;
-    cur = ch[i];
+  if (!poe2 || !isInGameMemorySafe(poe2) || !isUserPtr(cur) || !Array.isArray(idxs)) return 0;
+  for (let k = 0; k < idxs.length; k++) {
+    const i = idxs[k];
+    if (!Number.isInteger(i) || i < 0 || i >= 8192) return 0;
+    const first = r64(poe2, cur + OFFSETS.UI.ChildrenFirst);
+    const last = r64(poe2, cur + OFFSETS.UI.ChildrenLast);
+    if (!isUserPtr(first) || !isUserPtr(last) || last <= first || first % 8 !== 0 || last % 8 !== 0) return 0;
+    const byteLen = last - first;
+    if (byteLen % 8 !== 0 || byteLen > 65536) return 0;
+    const count = Math.min(8192, Math.floor(byteLen / 8));
+    if (i >= count) return 0;
+    cur = r64(poe2, first + i * 8);
+    if (!isUserPtr(cur)) return 0;
   }
   return cur;
 }
 
 export function uiVisible(poe2, el) {
-  if (!el) return false;
-  const f = poe2.readMemory(el + 0x168, 'uint32');
-  return (f & (1 << 0x0B)) !== 0;
+  if (!poe2 || !isInGameMemorySafe(poe2) || !isUserPtr(el)) return false;
+  const f = ru32(poe2, el + OFFSETS.UI.Flags);
+  if (f === null) return false;
+  return (f & (1 << OFFSETS.UI.VisibleBit)) !== 0;
 }
 
-/** Text at a Text16Ptr field on an element (deref). off = 0x588 (objectives) or 0x390 (labels). */
-export function uiText(poe2, el, off) {
-  if (!el) return '';
-  return poe2.readWideStringPtr(el + off) || '';
+export function uiText(poe2, el, off = OFFSETS.UI.StdWString) {
+  const s = _uiTextAt(poe2, el, off);
+  if (s || off !== OFFSETS.UI.StdWString || !Number.isFinite(OFFSETS.UI.StdWStringAlt)) return s;
+  if (!isUserPtr(el) || !isUserPtr(el + OFFSETS.UI.StdWStringAlt)) return '';
+  return readStdWString(poe2, el + OFFSETS.UI.StdWStringAlt) || '';
 }
 
-// ── Quests (verified paths — see docs §4) ──
-// Tracker (always-on HUD): root[7][1][0][0][0]; full list (quest map open): root[22][7][1][3].
-
-/** Read the full quest list from the quest-map panel (only populated while the quest map is OPEN). */
-export function getQuestList(poe2) {
-  const root = uiRoot(poe2);
-  if (!root) return [];
-  const list = uiNav(poe2, root, [22, 7, 1, 3]);
-  const quests = [];
-  for (const e of uiChildren(poe2, list)) {
-    // id @ +0x2c8 is ptr -> ptr -> wchar* : read the inner pointer, then readWideStringPtr
-    const idPtr = poe2.readMemory(e + 0x2c8, 'int64');
-    const id = idPtr ? (poe2.readWideStringPtr(idPtr) || '') : '';
-    const titleEl = uiNav(poe2, e, [0, 0, 0]);
-    const objEl = uiNav(poe2, e, [0, 0, 1]);
-    const name = titleEl ? uiText(poe2, titleEl, 0x378) : '';
-    const objective = objEl ? uiText(poe2, objEl, 0x378) : '';
-    if (id || name) quests.push({ id, name, currentObjective: objective });
+function _uiTextAt(poe2, el, off) {
+  if (!poe2 || !isInGameMemorySafe(poe2) || !isUserPtr(el) || !Number.isFinite(off)) return '';
+  const targetAddr = el + off;
+  if (!isUserPtr(targetAddr)) return '';
+  const s = readStdWString(poe2, targetAddr);
+  if (s) return s;
+  const ssoSize = r64(poe2, targetAddr + 0x10);
+  const ssoCap = r64(poe2, targetAddr + 0x18);
+  if (ssoSize === 0 && ssoCap !== null && ssoCap >= 1 && ssoCap < 8) return '';
+  if (typeof poe2.readWideStringPtr === 'function') {
+    const rawPtr = r64(poe2, targetAddr);
+    if (!isUserPtr(rawPtr) || rawPtr % 8 !== 0) return '';
+    try {
+      return poe2.readWideStringPtr(targetAddr) || '';
+    } catch (_) {
+      return '';
+    }
   }
-  return quests;
+  return '';
 }
 
-/** Read the always-on quest tracker (tracked quests on the HUD). */
-export function getTrackedQuests(poe2) {
-  const root = uiRoot(poe2);
-  if (!root) return [];
-  const tracker = uiNav(poe2, root, [7, 1, 0, 0, 0]);
+function normalizeNativeQuest(q) {
+  const hasExplicitActive = typeof q.isActive === 'boolean';
+  const hasExplicitComplete = q.isComplete !== undefined || q.completed !== undefined || q.isCompleted !== undefined;
+  const isComplete = hasExplicitComplete
+    ? Boolean(q.isComplete || q.completed || q.isCompleted)
+    : hasExplicitActive
+      ? !q.isActive
+      : false;
+  const isActive = hasExplicitActive ? q.isActive : !isComplete;
+  return {
+    id: String(q.id || q.questId || ''),
+    name: String(q.name || q.title || q.id || ''),
+    currentObjective: String(q.currentObjective || q.objective || q.stateText || ''),
+    stateId: Number(q.stateId ?? q.state ?? 0),
+    act: Number(q.act ?? 0),
+    isActive,
+    isComplete,
+  };
+}
+
+function readQuestEntriesFromContainer(poe2, container, includeObjective) {
   const out = [];
-  for (const q of uiChildren(poe2, tracker)) {
-    const idPtr = poe2.readMemory(q + 0x320, 'int64');
-    const id = idPtr ? (poe2.readWideStringPtr(idPtr) || '') : '';
-    // title label is a descendant; commonly q.0.0.0 +0x378
-    const titleEl = uiNav(poe2, q, [0, 0, 0]);
-    const name = titleEl ? uiText(poe2, titleEl, 0x378) : '';
-    if (id || name) out.push({ id, name });
+  if (!isUserPtr(container)) return out;
+  const children = uiChildren(poe2, container);
+  for (let i = 0; i < children.length; i++) {
+    const el = children[i];
+    const id = readControlName(poe2, el);
+    const titleEl = uiNav(poe2, el, [0, 0, 0]);
+    const name = titleEl ? uiText(poe2, titleEl, OFFSETS.UI.StdWString) : uiText(poe2, el, OFFSETS.UI.StdWString);
+    const objEl = includeObjective ? uiNav(poe2, el, [0, 0, 1]) : 0;
+    const objective = objEl ? uiText(poe2, objEl, OFFSETS.UI.StdWString) : '';
+    if (id || name) {
+      if (includeObjective) {
+        out.push({ id, name, currentObjective: objective, isActive: true, isComplete: false });
+      } else {
+        out.push({ id, name, isActive: true });
+      }
+    }
   }
   return out;
 }
 
-// ── Entity components (the lookup walk, verified) ──
-//   EntityData   = *(entity + 0x08)
-//   compHead     = *(entity + 0x10)                       (component-pointer StdVector head)
-//   Lookup       = *(EntityData + 0x28)
-//   bucket       = {first,last} @ Lookup+0x28 / +0x30     (16-byte entries {name_ptr, idx, pad})
-//   componentPtr = *(compHead + idx * 8)
-// With a component pointer + ReClass offsets you can read any component field for a condition, e.g.
-//   const life = getComponent(poe2, target.address, 'Life');
-//   const cur  = life ? poe2.readMemory(life + 0xNN, 'int32') : 0;   // 0xNN from ReClass
+function hasBinaryGarbageQuestText(val) {
+  if (typeof val !== 'string' || val.length === 0) return false;
+  for (let i = 0; i < val.length; i++) {
+    const c = val.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f || c === 0xfffd) return true;
+  }
+  return false;
+}
+
+function isUsableQuestText(val) {
+  if (typeof val !== 'string') return false;
+  const s = val.trim();
+  if (s.length < 2 || hasBinaryGarbageQuestText(s)) return false;
+  return /[A-Za-z0-9]{2}/.test(s);
+}
+
+function hasUsableNativeQuestTitles(list) {
+  if (!Array.isArray(list) || list.length === 0) return true;
+  let sawBinaryGarbage = false;
+  let sawValidId = false;
+  for (let i = 0; i < list.length; i++) {
+    const q = list[i];
+    if (!q) continue;
+    if (isUsableQuestText(q.name) || isUsableQuestText(q.title)) return true;
+    if (hasBinaryGarbageQuestText(q.name) || hasBinaryGarbageQuestText(q.title)) sawBinaryGarbage = true;
+    if (isUsableQuestText(q.id) || isUsableQuestText(q.questId)) sawValidId = true;
+  }
+  return !sawBinaryGarbage && sawValidId;
+}
+
+export function getQuestList(poe2) {
+  if (!poe2 || !isInGameMemorySafe(poe2)) return [];
+  if (typeof poe2.getQuests === 'function') {
+    try {
+      const nativeQuests = poe2.getQuests();
+      if (Array.isArray(nativeQuests) && hasUsableNativeQuestTitles(nativeQuests)) {
+        const out = [];
+        for (let i = 0; i < nativeQuests.length; i++) {
+          const q = nativeQuests[i];
+          if (q && (q.id || q.questId)) out.push(normalizeNativeQuest(q));
+        }
+        return out;
+      }
+    } catch (_) {}
+  }
+
+  const root = uiRoot(poe2);
+  if (!root) return [];
+  const list =
+    findControlByName(poe2, root, /quest.*list|world.*quest/i, { maxNodes: 160, maxDepth: 7 }) ||
+    uiNav(poe2, root, [23, 7, 1, 3]) ||
+    uiNav(poe2, root, [22, 7, 1, 3]);
+  return readQuestEntriesFromContainer(poe2, list, true);
+}
+
+export function getTrackedQuests(poe2) {
+  if (!poe2 || !isInGameMemorySafe(poe2)) return [];
+  if (typeof poe2.getQuests === 'function') {
+    try {
+      const nativeQuests = poe2.getQuests();
+      if (Array.isArray(nativeQuests) && hasUsableNativeQuestTitles(nativeQuests)) {
+        const out = [];
+        for (let i = 0; i < nativeQuests.length; i++) {
+          const q = nativeQuests[i];
+          if (!q || !(q.id || q.questId)) continue;
+          const norm = normalizeNativeQuest(q);
+          if (!norm.isActive) continue;
+          out.push(norm);
+        }
+        return out;
+      }
+    } catch (_) {}
+  }
+
+  const root = uiRoot(poe2);
+  if (!root) return [];
+  const tracker =
+    findControlByName(poe2, root, /quest.*tracker/i, { visibleOnly: true, maxNodes: 160, maxDepth: 7 }) ||
+    uiNav(poe2, root, [7, 1, 0, 0, 0]);
+  return readQuestEntriesFromContainer(poe2, tracker, false);
+}
 
 function _walkComponents(poe2, entity, onEntry) {
-  if (!entity) return;
-  const ed = poe2.readMemory(entity + 0x08, 'int64'); if (!ed) return;
-  const head = poe2.readMemory(entity + 0x10, 'int64'); if (!head) return;
-  const look = poe2.readMemory(ed + 0x28, 'int64'); if (!look) return;
-  const bb = poe2.readMemory(look + 0x28, 'int64');
-  const be = poe2.readMemory(look + 0x30, 'int64');
-  if (!bb || be <= bb) return;
-  let n = (be - bb) / 16; if (n > 128) n = 128;   // bounded (watchdog safety)
+  if (!poe2 || !isInGameMemorySafe(poe2) || !isUserPtr(entity)) return;
+  const ed = r64(poe2, entity + OFFSETS.ENTITY.EntityData);
+  if (!isUserPtr(ed)) return;
+  const head = r64(poe2, entity + OFFSETS.ENTITY.CompHead);
+  if (!isUserPtr(head)) return;
+  const headEnd = r64(poe2, entity + OFFSETS.ENTITY.CompHeadEnd);
+  const maxCompIdx =
+    isUserPtr(headEnd) && headEnd > head && (headEnd - head) % 8 === 0
+      ? Math.min(512, Math.floor((headEnd - head) / 8))
+      : 512;
+
+  const look = r64(poe2, ed + OFFSETS.ENTITY.CompLookup);
+  if (!isUserPtr(look)) return;
+  const bb = r64(poe2, look + OFFSETS.ENTITY.CompLookupBucketsBegin);
+  const be = r64(poe2, look + OFFSETS.ENTITY.CompLookupBucketsEnd);
+  if (!isUserPtr(bb) || !isUserPtr(be) || be <= bb) return;
+
+  const stride = OFFSETS.ENTITY.CompBucketStride;
+  const span = be - bb;
+  if (span % stride !== 0 || span > 65536) return;
+  let n = Math.floor(span / stride);
+  if (n > MAX_COMPONENT_BUCKETS) n = MAX_COMPONENT_BUCKETS;
+
   for (let i = 0; i < n; i++) {
-    const np = poe2.readMemory(bb + i * 16, 'int64');
-    const idx = poe2.readMemory(bb + i * 16 + 8, 'int32');
-    if (!np || idx < 0) continue;
-    const name = poe2.readCString(np) || '';
+    const np = r64(poe2, bb + i * stride);
+    const idx = ri32(poe2, bb + i * stride + 8);
+    if (!isUserPtr(np) || idx === null || idx < 0 || idx >= maxCompIdx) continue;
+    let name;
+    try {
+      name = typeof poe2.readCString === 'function' ? poe2.readCString(np) || '' : '';
+    } catch (_) {
+      name = '';
+    }
     if (!name) continue;
-    const cp = poe2.readMemory(head + idx * 8, 'int64') || 0;
-    if (onEntry(name, cp)) return;   // return true to stop early
+    const rawCp = r64(poe2, head + idx * 8);
+    const cp = isUserPtr(rawCp) ? rawCp : 0;
+    if (onEntry(name, cp)) return;
   }
 }
 
-/** Pointer to a named component on an entity (0 if absent). e.g. getComponent(poe2, e.address, 'Life'). */
 export function getComponent(poe2, entity, name) {
-  let found = 0;
-  _walkComponents(poe2, entity, (n, cp) => { if (n === name) { found = cp; return true; } return false; });
-  return found;
+  return resolveComponent(poe2, entity, name);
 }
 
-/** Map of { componentName: pointer } for an entity — handy for RE/discovery. */
+const FORBIDDEN_COMP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function listComponents(poe2, entity) {
   const out = {};
-  _walkComponents(poe2, entity, (n, cp) => { out[n] = cp; return false; });
+  _walkComponents(poe2, entity, (n, cp) => {
+    if (!FORBIDDEN_COMP_KEYS.has(n)) {
+      out[n] = cp;
+    }
+    return false;
+  });
   return out;
 }
 
-// ── Area entity maps (awake/sleeping) — full enumeration, bypasses the getEntities 128-cap ──
-// AreaInstance = poe2.getAreaInstance()  [= *(InGameState + 0x290)]
-//   awake std::map   @ AreaInstance + 0x6c0
-//   sleeping std::map@ AreaInstance + 0x6d0
-// std::map node layout (MSVC): left@+0x00, parent@+0x08, right@+0x10, _isnil@+0x19,
-//   key(id)@+0x20, value(entity*)@+0x28.  root = *(mapHead + 0x08).
-// NOTE: there is NO flat "transitions" array on AreaInstance — transitions are ENTITIES in these
-// maps (each has an AreaTransition component). For exits with positions, prefer poe2.getAreaTransitions().
-
-/** Walk a std::map of entities. mapHead = AreaInstance + 0x6c0 (awake) or +0x6d0 (sleeping). */
-export function walkEntityMap(poe2, mapHead, max = 5000) {
+export function walkEntityMap(poe2, mapHead, max = 2000) {
   const out = [];
-  if (!mapHead) return out;
-  const head = poe2.readMemory(mapHead, 'int64');         // _Myhead sentinel
-  if (!head) return out;
-  const root = poe2.readMemory(head + 0x08, 'int64');     // sentinel._Parent = root
-  if (!root || root === head) return out;
+  if (!poe2 || !isInGameMemorySafe(poe2) || !isUserPtr(mapHead)) return out;
+  const head = r64(poe2, mapHead);
+  if (!isUserPtr(head)) return out;
+  const root = r64(poe2, head + OFFSETS.RB_NODE.Parent);
+  if (!isUserPtr(root) || root === head) return out;
+
   const stack = [root];
   const seen = new Set();
-  while (stack.length && out.length < max) {
+  while (stack.length > 0 && seen.size < max && out.length < max) {
     const n = stack.pop();
-    if (!n || n === head || seen.has(n)) continue;
+    if (!isUserPtr(n) || n === head || seen.has(n)) continue;
     seen.add(n);
-    if (poe2.readMemory(n + 0x19, 'uint8')) continue;     // _isnil
-    const ent = poe2.readMemory(n + 0x28, 'int64');
-    if (ent) out.push(ent);
-    const l = poe2.readMemory(n + 0x00, 'int64');
-    const r = poe2.readMemory(n + 0x10, 'int64');
-    if (l && l !== head) stack.push(l);
-    if (r && r !== head) stack.push(r);
+
+    const isnil = ru8(poe2, n + OFFSETS.RB_NODE.IsNil);
+    if (isnil === null || isnil !== 0) continue;
+
+    const ent = r64(poe2, n + OFFSETS.RB_NODE.Value);
+    if (isUserPtr(ent)) {
+      const id = ru32(poe2, ent + OFFSETS.ENTITY.Id);
+      if (id !== null && id < OFFSETS.ENTITY.VisualIdThreshold) {
+        out.push(ent);
+      }
+    }
+
+    const l = r64(poe2, n + OFFSETS.RB_NODE.Left);
+    const r = r64(poe2, n + OFFSETS.RB_NODE.Right);
+    if (isUserPtr(l) && l !== head && !seen.has(l)) stack.push(l);
+    if (isUserPtr(r) && r !== head && !seen.has(r)) stack.push(r);
   }
   return out;
 }
 
-/** Every entity in the current area (awake + sleeping) — no 128-cap. Bound your per-frame work! */
-export function allAreaEntities(poe2, max = 8000) {
-  const ai = poe2.getAreaInstance ? poe2.getAreaInstance() : 0;
-  if (!ai) return [];
-  return walkEntityMap(poe2, ai + 0x6f0, max).concat(walkEntityMap(poe2, ai + 0x700, max));
+export function allAreaEntities(poe2, max = 2000) {
+  if (!poe2 || !isInGameMemorySafe(poe2) || typeof poe2.getAreaInstance !== 'function') return [];
+  const cap = Math.max(0, Math.floor(Number(max) || 0));
+  if (cap === 0) return [];
+  if (typeof poe2.getAreaInfo === 'function') {
+    try {
+      const areaInfo = poe2.getAreaInfo();
+      if (areaInfo && areaInfo.isLoaded === false) return [];
+    } catch (_) {
+      return [];
+    }
+  }
+  let ai;
+  try {
+    ai = poe2.getAreaInstance() || 0;
+  } catch (_) {
+    return [];
+  }
+  if (!isUserPtr(ai)) return [];
+  const awake = walkEntityMap(poe2, ai + OFFSETS.AREA.AwakeMap, cap);
+  const sleeping = walkEntityMap(poe2, ai + OFFSETS.AREA.SleepingMap, cap);
+  const dedup = new Set();
+  const out = [];
+  for (const list of [awake, sleeping]) {
+    for (let i = 0; i < list.length; i++) {
+      if (out.length >= cap) return out;
+      const ent = list[i];
+      if (dedup.has(ent)) continue;
+      const isValidByte = ru8(poe2, ent + OFFSETS.ENTITY.IsValid);
+      if (isValidByte === null || (isValidByte & 1) !== 0) continue;
+      dedup.add(ent);
+      out.push(ent);
+    }
+  }
+  return out;
 }
 
-/** Pure-JS transition destinations (mirror of native getAreaTransitions, minus position). For
- *  positions use poe2.getAreaTransitions() (it reads the Render component for you). */
+function readTransitionComponentMeta(poe2, entityAddr) {
+  if (!isUserPtr(entityAddr)) return { destinationRowIndex: -1, transitionMode: 0, isAnimated: false };
+  let at = getComponent(poe2, entityAddr, 'AreaTransition');
+  let isAnimated = false;
+  if (!isUserPtr(at)) {
+    at = getComponent(poe2, entityAddr, 'AreaTransition_Animate');
+    if (isUserPtr(at)) isAnimated = true;
+  }
+  if (!isUserPtr(at)) return { destinationRowIndex: -1, transitionMode: 0, isAnimated: false };
+  return { ...readTransitionCompFields(poe2, at), isAnimated };
+}
+
+function metaField(meta, key) {
+  return (meta && meta[key]) || '';
+}
+
+function isMetaDestCurrentArea(destId, meta, currentAreaId) {
+  return Boolean(!destId && currentAreaId && metaField(meta, 'destinationAreaId') === currentAreaId);
+}
+
+function readTransitionCompFields(poe2, at) {
+  const rowIdx = ru16(poe2, at + OFFSETS.AREA_TRANSITION.DestRowIdx);
+  const row = readAreaTransitionDestRow(poe2, at);
+  const modeByte = row ? 0 : ru8(poe2, at + OFFSETS.AREA_TRANSITION.Mode);
+  return {
+    destinationRowIndex: rowIdx !== null ? rowIdx : -1,
+    transitionMode: modeByte !== null ? modeByte : 0,
+    destinationAreaId: row ? row.code : '',
+    destinationAreaName: row ? row.name : '',
+  };
+}
+
 export function getTransitionDestinations(poe2) {
+  if (!poe2 || !isInGameMemorySafe(poe2)) return [];
+  let currentAreaId = '';
+  if (typeof poe2.getAreaInfo === 'function') {
+    try {
+      const areaInfo = poe2.getAreaInfo();
+      if (areaInfo && areaInfo.isLoaded === false) return [];
+      currentAreaId = String(areaInfo?.areaId || areaInfo?.id || '').trim();
+    } catch (_) {
+      return [];
+    }
+  }
+  if (typeof poe2.getAreaTransitions === 'function') {
+    try {
+      const nativeList = poe2.getAreaTransitions();
+      if (Array.isArray(nativeList)) {
+        const out = [];
+        for (let i = 0; i < nativeList.length; i++) {
+          const t = nativeList[i];
+          if (!t) continue;
+          const destId = String(t.destinationAreaId || t.destAreaId || t.destination || '');
+          const destName = String(t.destinationAreaName || t.destAreaName || t.name || '');
+          const pathStr = String(t.path || '');
+          const kindStr = String(t.kind || 'transition');
+          const addr = Number(t.address) || 0;
+          let entId = Number(t.id) || 0;
+          if (entId <= 0 && isUserPtr(addr)) {
+            const memId = ru32(poe2, addr + OFFSETS.ENTITY.Id);
+            if (memId !== null && memId > 0 && memId < OFFSETS.ENTITY.VisualIdThreshold) {
+              entId = memId;
+            }
+          }
+          const meta = !destId && isUserPtr(addr) ? readTransitionComponentMeta(poe2, addr) : null;
+          const isInArea =
+            Boolean(t.isInArea) ||
+            Boolean(destId && currentAreaId && destId === currentAreaId) ||
+            isMetaDestCurrentArea(destId, meta, currentAreaId) ||
+            /in_?area|elevator|bridge|lift/i.test(kindStr);
+          const isAnimated = Boolean(meta?.isAnimated || /AreaTransition_Animate/i.test(pathStr));
+          out.push({
+            address: addr,
+            id: entId,
+            path: pathStr,
+            kind: kindStr,
+            destinationAreaId: destId || metaField(meta, 'destinationAreaId'),
+            destinationAreaName: destName || metaField(meta, 'destinationAreaName'),
+            destinationHash16: Number(t.destinationHash16 ?? t.destinationHash ?? t.destHash16 ?? 0) & 0xffff,
+            destinationAct: t.destinationAct ?? null,
+            destinationRowIndex: meta ? gateTransitionRowIndex(meta.destinationRowIndex, currentAreaId) : -1,
+            destinationRowIndexValidated: meta
+              ? isTransitionRowIndexValidated(
+                  meta.destinationRowIndex,
+                  currentAreaId,
+                  destId || metaField(meta, 'destinationAreaId')
+                )
+              : false,
+            transitionMode: meta ? meta.transitionMode : 0,
+            isInArea,
+            isAnimated,
+            gridX: t.gridX ?? 0,
+            gridY: t.gridY ?? 0,
+            worldX: t.worldX ?? 0,
+            worldY: t.worldY ?? 0,
+          });
+        }
+        return out;
+      }
+    } catch (_) {}
+  }
+
   const out = [];
-  for (const ent of allAreaEntities(poe2)) {
-    const at = getComponent(poe2, ent, 'AreaTransition');
-    if (!at) continue;
-    const row = poe2.readMemory(at + 0x48, 'int64');      // -> destination WorldArea row
-    if (!row) { out.push({ address: ent }); continue; }
+  const ents = allAreaEntities(poe2);
+  for (let i = 0; i < ents.length; i++) {
+    const ent = ents[i];
+    let at = getComponent(poe2, ent, 'AreaTransition');
+    let isAnimated = false;
+    if (!isUserPtr(at)) {
+      at = getComponent(poe2, ent, 'AreaTransition_Animate');
+      if (isUserPtr(at)) isAnimated = true;
+    }
+    if (!isUserPtr(at)) continue;
+    const fields = readTransitionCompFields(poe2, at);
+    const rawRowIdx = fields.destinationRowIndex;
+    fields.destinationRowIndex = gateTransitionRowIndex(rawRowIdx, currentAreaId);
     out.push({
+      destinationRowIndexValidated: isTransitionRowIndexValidated(rawRowIdx, currentAreaId, fields.destinationAreaId),
       address: ent,
-      destinationAreaId: poe2.readMemory(row + 0x00, 'wstringptr') || '',   // row id   @ +0x00
-      destinationAreaName: poe2.readMemory(row + 0x08, 'wstringptr') || '', // row name @ +0x08
-      destinationAct: poe2.readMemory(row + 0x10, 'int32'),                 // row act  @ +0x10
+      ...fields,
+      isInArea: false,
+      isAnimated,
     });
     if (out.length >= 256) break;
   }
   return out;
 }
 
-// ── Pattern scanning / global resolution (requires native poe2.patternScan; rebuild 2026-06-02+) ──
-// SCAN ONCE AND CACHE the result — never call patternScan every frame (deadlock watchdog).
-
-/**
- * Resolve a RIP-relative global found by a code pattern.
- *   pattern   IDA-style bytes, e.g. "48 8B 05 ? ? ? ?"  (mov reg,[rip+disp])
- *   dispOff   byte offset of the disp32 within the match (3 for the example above)
- *   instrLen  total instruction length / disp end       (7 for the example above)
- * Returns the absolute global address, or 0 if not found.
- * Example (the GameState global): scanRipGlobal(poe2, "83 ? ? ? 8B ? 33 ? ? 39 2D ? ? ? ? 0F 85", 11, 15)
- */
 export function scanRipGlobal(poe2, pattern, dispOff, instrLen) {
-  if (typeof poe2.patternScan !== 'function') return 0;
-  const m = poe2.patternScan(pattern);
-  if (!m) return 0;
-  const disp = poe2.readMemory(m + dispOff, 'int32');
-  return m + instrLen + disp;
+  if (
+    !poe2 ||
+    !isInGameMemorySafe(poe2) ||
+    typeof poe2.patternScan !== 'function' ||
+    typeof pattern !== 'string' ||
+    pattern.length === 0 ||
+    !Number.isFinite(dispOff) ||
+    !Number.isFinite(instrLen)
+  ) {
+    return 0;
+  }
+  let m;
+  try {
+    m = poe2.patternScan(pattern) || 0;
+  } catch (_) {
+    return 0;
+  }
+  if (!isUserPtr(m) || !isUserPtr(m + dispOff)) return 0;
+  const disp = ri32(poe2, m + dispOff);
+  if (disp === null) return 0;
+  const target = m + instrLen + disp;
+  return isUserPtr(target) ? target : 0;
 }

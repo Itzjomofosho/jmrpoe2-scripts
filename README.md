@@ -22,25 +22,37 @@ To install by hand, copy the `scripts\` folder next to `jmrpoe2.dll`.
 
 | Key | Does |
 |---|---|
-| **F12** | Shows or hides all plugin windows, including the Plugin Browser where you turn plugins on and off |
+| **F12** | Shows or hides all plugin windows, including the POE2 Suite window where you turn plugins on and off |
 | **End** | Reloads all scripts |
 | **Home** | Opens the console |
 | **F7** | Starts and stops the mapper (change it in the mapper's window) |
-| **F9** | Takes the nearest portal (change it in Portal Taker's window) |
+| **F8** | Starts and stops the quest automator (change it in its window) |
+| **Ctrl+K** | Command palette in the POE2 Suite window |
+| **Ctrl+Shift+End** | Stops every bot, also with the UI hidden. Off until you enable it under Session Guard |
+
+Portal Taker has no hotkey until you set one in its window.
 
 ## Plugins
 
-"On" means on by default. After that, the Plugin Browser remembers your choice.
+All plugins live in one window, **POE2 Suite**, which is the only plugin the engine sees. "On" means on by default.
+After that, the suite remembers your choice per character.
 
 | Plugin | On | What it does |
 |---|---|---|
 | `chicken` | yes | Uses life and mana flasks below a threshold. Can also disconnect at low life (off until you enable it) |
 | `esp` | yes | Draws health bars, circles and names on monsters, players, chests and dangerous ground |
 | `portal_taker` | yes | A button and a hotkey that take the nearest portal |
+| `hover_inspector` | yes | Details about the item or monster under the cursor |
 | `entity_actions` | | Auto-attack, quick actions and the skill rotation builder |
 | `pickit` | | Picks up items that match your filter rules |
 | `opener` | | Opens chests, shrines and doors nearby. Strongboxes are a separate switch |
 | `mapper` | | Runs maps by itself. Needs `entity_actions` for fighting, `pickit` and `opener` for loot |
+| `quest_automator` | | Runs the campaign by itself, Acts 1 to 6: quests, NPCs, bosses and travel |
+| `party_follower` | | Follows a party member and keeps buffs up |
+| `passive_tree_planner` | | Plans and checks passive tree allocation |
+| `runecraft_helper` | | Help with runecrafting |
+| `sekhema_helper` | | Help inside the Trial of the Sekhemas |
+| `chaos_trial_helper` | | Help inside the Trial of Chaos |
 | `stash_sorter` | | Moves items from your bag into stash tabs by rule |
 | `inventory_viewer` | | Lists what is in your bag and stash, with mods |
 | `buff_viewer` | | Shows buff names on you and on monsters, for use in rotation conditions |
@@ -48,6 +60,7 @@ To install by hand, copy the `scripts\` folder next to `jmrpoe2.dll`.
 | `map_content` | | Tracks a map's content and what is finished |
 | `entity_explorer` | | Developer tool: browse every entity and its data |
 | `bindings_test` | | Developer tool: map markers and objectives as the engine reads them |
+| `action_test` | | Developer tool: packet tests. Uses `addSendListener`, see the Hard constraints in CLAUDE.md |
 
 The radar and the zoom are part of the engine, not of this repo.
 
@@ -62,6 +75,7 @@ Everything is under the folder that holds `jmrpoe2.dll`:
 | `data\stash_sorter.json` | Stash sorter rules |
 | `settings.json` | Engine settings, and which plugins are on |
 | `logs\JmrD2R_full.txt` | Everything from the last session, engine and scripts. Attach this to a bug report |
+| `logs\quest_decisions.jsonl`, `logs\runs.jsonl` | Why the quest automator chose each step; one line per finished bot run |
 
 ## Write your own plugin
 
@@ -100,7 +114,12 @@ Everything under `scripts/` is shipped to users. Documentation stays outside it.
 
 | Path | What |
 |---|---|
-| `scripts/poe2-scripts/main.js` | Entry point: registers the plugins above and finds community plugins |
+| `scripts/poe2-scripts/main.js` | Entry point: registers the plugins above inside POE2 Suite and finds community plugins |
+| `command_center.js`, `core/unified_menu_host.js` | The POE2 Suite window and the host that runs every plugin inside it |
+| `core/` | Shared code: packets (`packets.js`), memory offsets (`offsets.js`), the GUI kit (`imgui_theme.js`), saved state (`safe_store.js`), combat, navigation (`nav/`, `explore/`), session tools (`session/`) |
+| `mapper/` | The mapper's parts: state, UI, hideout, map mechanics |
+| `quest/` | The quest automator: step catalog, engine, planner, UI, and its step data in `quest/data/` |
+| `generated/` | Game data tables made by a generator that is not in this repo. Do not edit by hand |
 | `scripts/poe2-scripts/<plugin>.js` | One file per plugin. The file name is the plugin's, except `atlas_plugin.js` (`atlas_explorer`) |
 | `poe2_cache.js` | Game data read once per frame and shared; also decides which plugin may move or interact |
 | `Settings.js` | Settings per character |
@@ -109,7 +128,7 @@ Everything under `scripts/` is shipped to users. Documentation stays outside it.
 | `auto_dodge_core.js` | Dodging, used by the mapper |
 | `navigator.js`, `movement_intents.js`, `movement_broker.js`, `route_policy.js`, `visited_trail.js`, `targets_db.js`, `map_audit.js` | Parts of the mapper: where to go, who may move, routes, walked ground, boss arenas, the map log |
 | `game_stats.json` | Stat names for `entity_explorer`. Older than game version 1.0 |
-| `action_test.js` | Old packet test plugin, not registered |
+| `action_test.js` | The `action_test` developer plugin above, off by default |
 | `scripts/poe2-scripts/package.json` | **The engine needs this.** It loads a folder only if this file is there, and starts the file named in `entry` (`main.js`). Do not delete or rename it |
 | `scripts/package.json` | A copy one level up, for Node and editors. The engine does not read it |
 | `settings.json` (repo root) | An old sample of engine settings. Nothing reads it from here |
@@ -124,3 +143,7 @@ Read [CLAUDE.md](CLAUDE.md) first. In short: test in game before you push, becau
 node --check scripts/poe2-scripts/<file>.js          # every file you changed
 node scripts/poe2-scripts/route_policy.test.mjs      # the mapper's route tests
 ```
+
+`scripts/poe2-scripts/tests/` is ignored by git so that Update Scripts never ships it. If you have a copy, run it with
+`node --test --test-concurrency=2 scripts/poe2-scripts/tests/*.test.mjs`. About 17 of its tests need developer tools
+that are not in this repo (the data generator, the release builder, `sdk/`) and fail without them.

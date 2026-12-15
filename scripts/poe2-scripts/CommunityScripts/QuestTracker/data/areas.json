@@ -2,96 +2,115 @@
   [
     {
       "id": "g1_1",
+      "act": 1,
       "lvl": 1,
       "name": "the riverbank"
     },
     {
       "id": "g1_town",
-      "name": "clearfell encamp."
+      "act": 1,
+      "town": true,
+      "name": "clearfell encampment"
     },
     {
       "id": "g1_2",
+      "act": 1,
       "lvl": 2,
       "name": "clearfell",
       "recommendation": "2 | 2"
     },
     {
       "id": "g1_3",
+      "act": 1,
       "lvl": 3,
       "name": "mud burrow"
     },
     {
       "id": "g1_4",
+      "act": 1,
       "lvl": 4,
-      "name": "grelwood",
+      "name": "the grelwood",
       "recommendation": "2 | 2"
     },
     {
       "id": "g1_5",
+      "act": 1,
       "lvl": 5,
-      "name": "red vale",
+      "name": "the red vale",
       "recommendation": "2 | 4"
     },
     {
       "id": "g1_6",
+      "act": 1,
       "lvl": 6,
-      "name": "grim tangle",
+      "name": "the grim tangle",
       "recommendation": "4 | 5"
     },
     {
       "id": "g1_7",
+      "act": 1,
       "lvl": 7,
-      "name": "cemetery of eternals",
+      "name": "cemetery of the eternals",
       "recommendation": "5 | 6"
     },
     {
       "id": "g1_8",
+      "act": 1,
       "lvl": 9,
-      "name": "mausoleum of praetor",
+      "name": "mausoleum of the praetor",
       "recommendation": "7 | 7"
     },
     {
       "id": "g1_9",
+      "act": 1,
       "lvl": 8,
-      "name": "tomb of consort",
+      "name": "tomb of the consort",
       "recommendation": "6 | 7"
     },
     {
       "id": "g1_10",
+      "act": 1,
+      "lvl": 15,
       "name": "root hollow"
     },
     {
       "id": "g1_11",
+      "act": 1,
       "lvl": 10,
       "name": "hunting grounds",
       "recommendation": "7 | 8"
     },
     {
       "id": "g1_12",
+      "act": 1,
       "lvl": 11,
       "name": "freythorn",
       "recommendation": "9 | 10"
     },
     {
       "id": "g1_13_1",
+      "act": 1,
       "lvl": 12,
       "name": "ogham farmlands",
       "recommendation": "8 | 9"
     },
     {
       "id": "g1_13_2",
+      "act": 1,
       "lvl": 13,
       "name": "ogham village",
       "recommendation": "10 | 11"
     },
     {
       "id": "g1_14",
+      "act": 1,
       "lvl": 14,
-      "name": "manor ramparts",
+      "name": "the manor ramparts",
       "recommendation": "11 | 12"
     },
     {
       "id": "g1_15",
+      "act": 1,
       "lvl": 15,
       "name": "ogham manor",
       "recommendation": "12 | 13+"
@@ -100,437 +119,606 @@
   [
     {
       "id": "g2_1",
+      "act": 2,
       "lvl": 16,
       "name": "vastiri outskirts",
       "recommendation": "13+ | 14"
     },
     {
       "id": "g2_town",
-      "name": "ard. caravan"
+      "act": 2,
+      "town": true,
+      "name": "the ardura caravan"
     },
     {
       "id": "g2_2",
+      "act": 2,
       "lvl": 19,
       "name": "traitor's passage",
       "recommendation": "16 | 17"
     },
     {
       "id": "g2_3a",
-      "name": "halani gates (blocked)"
+      "act": 2,
+      "lvl": 20,
+      "name": "the halani gates (blocked)"
+    },
+    {
+      "id": "g2_3s",
+      "act": 2,
+      "lvl": 20,
+      "name": "the halani gates"
     },
     {
       "id": "g2_3",
+      "act": 2,
       "lvl": 20,
-      "name": "halani gates",
+      "name": "the halani gates",
       "recommendation": "17 | 18"
     },
     {
       "id": "g2_4_1",
+      "act": 2,
       "lvl": 23,
       "name": "keth",
       "recommendation": "19.5 | 20"
     },
     {
       "id": "g2_4_2",
+      "act": 2,
       "lvl": 24,
-      "name": "lost city",
+      "name": "the lost city",
       "recommendation": "20 | 21"
     },
     {
       "id": "g2_4_3",
+      "act": 2,
       "lvl": 25,
       "name": "buried shrines",
       "recommendation": "21 | 22"
     },
     {
       "id": "g2_5_1",
+      "act": 2,
       "lvl": 21,
       "name": "mastodon badlands",
       "recommendation": "18 | 19"
     },
     {
       "id": "g2_5_2",
+      "act": 2,
       "lvl": 22,
-      "name": "bone pits",
+      "name": "the bone pits",
       "recommendation": "19 | 19.5"
     },
     {
       "id": "g2_6",
+      "act": 2,
       "lvl": 26,
       "name": "valley of the titans",
       "recommendation": "22 | 23"
     },
     {
       "id": "g2_7",
+      "act": 2,
       "lvl": 27,
-      "name": "titan grotto",
+      "name": "the titan grotto",
       "recommendation": "23 | 24"
     },
     {
       "id": "g2_8",
+      "act": 2,
       "lvl": 28,
       "name": "deshar",
       "recommendation": "24 | 25"
     },
     {
+      "id": "g2_8a",
+      "act": 2,
+      "lvl": 28,
+      "name": "deshar (tower entry)"
+    },
+    {
       "id": "g2_9_1",
+      "act": 2,
       "lvl": 29,
       "name": "path of mourning",
       "recommendation": "25 | 25"
     },
     {
       "id": "g2_9_2",
+      "act": 2,
       "lvl": 30,
-      "name": "spires of deshar",
+      "name": "the spires of deshar",
       "recommendation": "25 | 26"
     },
     {
       "id": "g2_10_1",
+      "act": 2,
       "lvl": 17,
       "name": "mawdun quarry",
       "recommendation": "14 | 15.5"
     },
     {
       "id": "g2_10_2",
+      "act": 2,
       "lvl": 18,
       "name": "mawdun mine",
       "recommendation": "15.5 | 16"
     },
     {
       "id": "g2_12",
+      "act": 2,
       "lvl": 31,
-      "name": "the dreadnought",
+      "name": "dreadnought",
       "recommendation": "26 | 28.5"
     },
     {
       "id": "g2_13",
-      "name": "trial of sekhemas"
+      "act": 2,
+      "lvl": 22,
+      "name": "trial of the sekhemas"
     },
     {
       "id": "ExpeditionSubArea_Kalguur_Act2",
+      "act": 2,
       "name": "skull of the titan"
     }
   ],
   [
     {
       "id": "g3_1",
+      "act": 3,
       "lvl": 33,
       "name": "sandswept marsh",
       "recommendation": "28.5 | 29"
     },
     {
       "id": "g3_town",
-      "name": "ziggurat encamp."
+      "act": 3,
+      "town": true,
+      "name": "ziggurat encampment"
     },
     {
       "id": "g3_2_1",
+      "act": 3,
       "lvl": 35,
       "name": "infested barrens",
       "recommendation": "30 | 31"
     },
     {
       "id": "g3_2_2",
+      "act": 3,
       "lvl": 39,
-      "name": "matlan waterways",
+      "name": "the matlan waterways",
       "recommendation": "33 | 34"
     },
     {
       "id": "g3_4",
+      "act": 3,
       "lvl": 34,
-      "name": "venom crypts",
+      "name": "the venom crypts",
       "recommendation": "29+ | 30"
     },
     {
       "id": "g3_3",
+      "act": 3,
       "lvl": 34,
       "name": "jungle ruins",
       "recommendation": "29 | 29+"
     },
     {
       "id": "g3_5",
+      "act": 3,
       "lvl": 36,
       "name": "chimeral wetlands",
       "recommendation": "31 | 32"
     },
     {
       "id": "g3_6_1",
+      "act": 3,
       "lvl": 37,
       "name": "jiquani's machinarium",
       "recommendation": "32 | 32"
     },
     {
       "id": "g3_6_2",
+      "act": 3,
       "lvl": 38,
       "name": "jiquani's sanctum",
       "recommendation": "32 | 33"
     },
     {
       "id": "g3_7",
+      "act": 3,
       "lvl": 40,
-      "name": "azak bog",
+      "name": "the azak bog",
       "recommendation": "34 | 35+"
     },
     {
       "id": "g3_8",
+      "act": 3,
       "lvl": 40,
-      "name": "drowned city",
+      "name": "the drowned city",
       "recommendation": "35+ | 36"
     },
     {
       "id": "g3_9",
+      "act": 3,
       "lvl": 41,
-      "name": "molten vault",
+      "name": "the molten vault",
       "recommendation": "37 | 37"
     },
     {
       "id": "g3_10_airlock",
-      "name": "temple of chaos"
+      "act": 3,
+      "lvl": 38,
+      "name": "the temple of chaos"
+    },
+    {
+      "id": "g3_10",
+      "act": 3,
+      "lvl": 38,
+      "name": "the trial of chaos"
     },
     {
       "id": "g3_11",
+      "act": 3,
       "lvl": 41,
       "name": "apex of filth",
       "recommendation": "36 | 37"
     },
     {
       "id": "g3_12",
+      "act": 3,
       "lvl": 42,
       "name": "temple of kopec",
       "recommendation": "37 | 37+"
     },
     {
       "id": "g3_14",
+      "act": 3,
       "lvl": 43,
       "name": "utzaal",
       "recommendation": "37+ | 38+"
     },
     {
       "id": "g3_16",
+      "act": 3,
       "lvl": 44,
       "name": "aggorat",
       "recommendation": "38+ | 39+"
     },
     {
       "id": "g3_17",
+      "act": 3,
       "lvl": 45,
-      "name": "black chambers",
+      "name": "the black chambers",
       "recommendation": "39+ | 40+"
     },
     {
       "id": "ExpeditionSubArea_Kalguur_Act3",
+      "act": 3,
       "name": "mystic refuge"
     }
   ],
   [
     {
       "id": "g4_town",
+      "act": 4,
+      "town": true,
       "name": "kingsmarch"
     },
     {
       "id": "g4_1_1",
+      "act": 4,
       "lvl": 46,
       "name": "isle of kin",
       "recommendation": "40+ | 41"
     },
     {
       "id": "g4_1_2",
+      "act": 4,
       "lvl": 47,
       "name": "volcanic warrens",
       "recommendation": "41 | 41"
     },
     {
       "id": "g4_2_1",
+      "act": 4,
       "lvl": 47,
       "name": "kedge bay",
       "recommendation": "41 | 42"
     },
     {
       "id": "g4_2_2",
+      "act": 4,
       "lvl": 48,
       "name": "journey's end",
       "recommendation": "42 | 42"
     },
     {
       "id": "g4_3_1",
+      "act": 4,
       "lvl": 48,
       "name": "whakapanu island",
       "recommendation": "42 | 43"
     },
     {
       "id": "g4_3_2",
+      "act": 4,
       "lvl": 49,
       "name": "singing caverns",
       "recommendation": "43 | 43"
     },
     {
       "id": "g4_4_1",
+      "act": 4,
       "lvl": 51,
       "name": "eye of hinekora",
       "recommendation": "45 | 46"
     },
     {
       "id": "g4_4_2",
+      "act": 4,
       "lvl": 52,
       "name": "halls of the dead",
       "recommendation": "46 | 46"
     },
     {
       "id": "g4_4_3",
+      "act": 4,
+      "lvl": 52,
       "name": "trial of the ancestors"
     },
     {
       "id": "g4_5_1",
+      "act": 4,
       "lvl": 49,
       "name": "abandoned prison",
       "recommendation": "43 | 44"
     },
     {
       "id": "g4_5_2",
+      "act": 4,
       "lvl": 50,
       "name": "solitary confinement",
       "recommendation": "44 | 44"
     },
     {
       "id": "g4_7",
+      "act": 4,
       "lvl": 50,
       "name": "shrike island",
       "recommendation": "44 | 45"
     },
     {
       "id": "g4_8a",
+      "act": 4,
+      "lvl": 52,
       "name": "arastas"
     },
     {
       "id": "g4_8b",
+      "act": 4,
       "lvl": 52,
       "name": "arastas (hostile)",
       "recommendation": "46 | 47"
     },
     {
+      "id": "g4_9",
+      "act": 4,
+      "lvl": 53,
+      "name": "isle of decay"
+    },
+    {
       "id": "g4_10",
+      "act": 4,
       "lvl": 52,
       "name": "the excavation",
       "recommendation": "47 | 47"
     },
     {
       "id": "g4_11_1a",
+      "act": 4,
+      "lvl": 53,
       "name": "ngakanu"
     },
     {
       "id": "g4_11_1b",
+      "act": 4,
       "lvl": 53,
       "name": "ngakanu (hostile)",
       "recommendation": "47 | 48"
     },
     {
       "id": "g4_11_2",
+      "act": 4,
       "lvl": 53,
       "name": "heart of the tribe",
       "recommendation": "48 | 48+"
     },
     {
       "id": "g4_13",
+      "act": 4,
+      "lvl": 53,
       "name": "plunder's point"
+    },
+    {
+      "id": "g4_14",
+      "act": 4,
+      "lvl": 53,
+      "name": "brinerot cove"
     }
   ],
   [
     {
-      "id": "p1_town",
-      "name": "the refuge"
+      "id": "g5_town",
+      "act": 5,
+      "lvl": 60,
+      "town": true,
+      "name": "the hideaway"
     },
     {
-      "id": "p1_1",
-      "name": "scorched farmlands"
+      "id": "g5_1",
+      "act": 5,
+      "lvl": 54,
+      "name": "oriath harbour"
     },
     {
-      "id": "p1_2",
-      "name": "stones of serle"
+      "id": "g5_2",
+      "act": 5,
+      "lvl": 54,
+      "name": "slums of theopolis"
     },
     {
-      "id": "p1_3",
-      "name": "the blackwood"
+      "id": "g5_3_1",
+      "act": 5,
+      "lvl": 55,
+      "name": "the cisterns"
     },
     {
-      "id": "p1_4",
-      "name": "holten"
+      "id": "g5_4",
+      "act": 5,
+      "lvl": 59,
+      "name": "den of pleasure"
     },
     {
-      "id": "p1_5",
-      "name": "wolvenhold"
+      "id": "g5_5",
+      "act": 5,
+      "lvl": 55,
+      "name": "plaza of patrons"
     },
     {
-      "id": "p1_6",
-      "name": "holten estate"
+      "id": "g5_6",
+      "act": 5,
+      "lvl": 56,
+      "name": "the grand arena"
+    },
+    {
+      "id": "g5_7",
+      "act": 5,
+      "lvl": 56,
+      "name": "eternal pantheon"
+    },
+    {
+      "id": "g5_8_1",
+      "act": 5,
+      "lvl": 56,
+      "name": "the hallowed tombs"
+    },
+    {
+      "id": "g5_8_2",
+      "act": 5,
+      "lvl": 58,
+      "name": "blighted crypt"
+    },
+    {
+      "id": "g5_9",
+      "act": 5,
+      "lvl": 57,
+      "name": "gardens of cecilia"
+    },
+    {
+      "id": "g5_10",
+      "act": 5,
+      "lvl": 57,
+      "name": "fallen estates"
+    },
+    {
+      "id": "g5_11",
+      "act": 5,
+      "lvl": 58,
+      "name": "estate of the high templar"
+    },
+    {
+      "id": "g5_12",
+      "act": 5,
+      "lvl": 58,
+      "name": "the undercroft"
+    },
+    {
+      "id": "g5_13",
+      "act": 5,
+      "lvl": 59,
+      "name": "cradle of the nine"
+    },
+    {
+      "id": "g5_14",
+      "act": 5,
+      "lvl": 59,
+      "name": "the procession hall"
+    },
+    {
+      "id": "g5_15",
+      "act": 5,
+      "lvl": 60,
+      "name": "noble terraces"
+    },
+    {
+      "id": "g5_16",
+      "act": 5,
+      "lvl": 60,
+      "name": "square of the saviour"
     }
   ],
   [
     {
-      "id": "p2_town",
-      "name": "khari bazaar"
+      "id": "g6_town",
+      "act": 6,
+      "lvl": 64,
+      "town": true,
+      "name": "all that remains"
     },
     {
-      "id": "p2_1",
-      "name": "khari crossing"
+      "id": "g6_1",
+      "act": 6,
+      "lvl": 61,
+      "name": "corrupted expanse"
     },
     {
-      "id": "p2_2",
-      "name": "pools of khatal"
+      "id": "g6_2",
+      "act": 6,
+      "lvl": 61,
+      "name": "asala's dream"
     },
     {
-      "id": "p2_3",
-      "name": "sel khari sanctuary"
+      "id": "g6_3",
+      "act": 6,
+      "lvl": 61,
+      "name": "doryani's dream"
     },
     {
-      "id": "p2_5",
-      "name": "galai gates"
+      "id": "g6_4",
+      "act": 6,
+      "lvl": 61,
+      "name": "tavakai's dream"
     },
     {
-      "id": "p2_6",
-      "name": "qimah"
+      "id": "g6_5",
+      "act": 6,
+      "lvl": 63,
+      "name": "oriana's dream"
     },
     {
-      "id": "p2_7",
-      "name": "qimah reservoir"
-    }
-  ],
-  [
-    {
-      "id": "p3_town",
-      "name": "the glade"
+      "id": "g6_6_1",
+      "act": 6,
+      "lvl": 64,
+      "name": "domain of the beast"
     },
     {
-      "id": "p3_1",
-      "name": "ashen forest"
-    },
-    {
-      "id": "p3_2",
-      "name": "kriar village"
-    },
-    {
-      "id": "p3_3",
-      "name": "glacial tarn"
-    },
-    {
-      "id": "p3_4",
-      "name": "howling caves"
-    },
-    {
-      "id": "p3_5",
-      "name": "kriar peaks"
-    },
-    {
-      "id": "p3_6",
-      "name": "etched ravine"
-    },
-    {
-      "id": "p3_7",
-      "name": "cuachic vault"
+      "id": "g6_6_2",
+      "act": 6,
+      "lvl": 64,
+      "name": "nexus of nightmare"
     }
   ],
   [
     {
       "id": "g_endgame_town",
-      "name": "ziggurat refuge"
+      "act": 10,
+      "town": true,
+      "name": "the ziggurat refuge"
     }
   ]
 ]

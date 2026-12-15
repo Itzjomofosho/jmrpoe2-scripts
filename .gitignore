@@ -15,3 +15,6 @@ Thumbs.db
 *.log
 
 scripts/poe2-scripts/handoff/
+
+# Test suite: local only, never shipped by Update Scripts
+scripts/poe2-scripts/tests/

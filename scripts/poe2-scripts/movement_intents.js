@@ -1,157 +1,261 @@
-/**
- * movement_intents.js — MOVEMENT INTENT RESOLVER (MI) (TASK-59R).
- *
- * ONE movement owner. Subsystems no longer call the walker primitives directly; they submit an
- * INTENT (walk / step / hold / nudge / direct / gridStep) tagged with an owner token, and the
- * resolver decides whether that owner drives this frame. The EXISTING rule set, consolidated
- * into one ladder (lower class number = higher priority):
- *
- *   1 dodge    — NOT submitted here. auto_dodge keeps its hard priority exactly as today:
- *                MB p1 + dodgeMoveSuppressUntil at the packet layer (the gated senders
- *                self-suppress). The resolver never delays or owns a dodge.
- *   2 fight    — boss-fight movement, posture steps, boss-death escapes.
- *   3 engaged  — engaged content: activated breach roam, opened verisium, hive defense,
- *                abyss node work, stone circle, essence fight, sbox/beacon event holds,
- *                rare/elite engage holds, delirium walk-ins, engaged-hold walk-backs (47-B class).
- *   4 committed— committed content walks (43-A/56-A hold semantics): arb drives/far-walks,
- *                revisit/cleanup/discover/required passes, abyss chest sweep, loot sweep, coverage.
- *   5 utility  — the utility state walks + detours + hv-insert (48-B pair).
- *   6 nav      — nav/boss explore, temple search, checkpoint/arena/melee approach legs,
- *                map-complete sweeps/portal walks.
- *   7 idle     — parity stop when nobody owns.
- *
- * Arbitration (hysteresis / min-dwell / defer-never-ban — HERE, once):
- *   - A strictly higher class preempts instantly (fight never waits on content).
- *   - While the standing winner is FRESH (submitted within GRACE) — or, for sticky intents,
- *     younger than MIN_DWELL — a DIFFERENT owner at the same-or-lower class is DEFERRED:
- *     no walker call happens, the call returns 'deferred', and the denial is recorded so
- *     runner clocks freeze (runnerSpanStolen / navMoveStolen consult miDeniedRecently).
- *     Deferred owners keep their target and re-submit next frame by construction.
- *   - A winner that stops submitting goes stale after GRACE and the next submitter takes over.
- *
- * The resolver is the ONLY caller of startWalkingTo / stepPathWalker / sendStopMovementLimited /
- * sendMoveAngleLimited / sendMoveGridLimited / moveTowardGridPos (injected via miConfigure —
- * the walker fns stay in mapper for now; Phase 4 moves them). MB stays underneath, untouched,
- * as the packet-level backstop; the callers' MB.set() declarations are unchanged.
- *
- * Bus pattern: never imports mapper — miConfigure({ log, exec }).
- */
+import { MB } from './movement_broker.js';
+import { POE2Cache } from './poe2_cache.js';
+import { onSessionReset } from './core/unified_menu_host.js';
 
-let _log = (msg) => { try { console.log(`[Mapper] ${msg}`); } catch (_) {} };
-let _exec = null;   // { startWalkingTo, stepPathWalker, stop, moveAngle, moveGrid, moveToward }
+let _log = (msg) => {
+  try {
+    console.log(`[Mapper] ${msg}`);
+  } catch (_) {}
+};
+let _exec = null;
+
 export function miConfigure(bus) {
   if (bus && typeof bus.log === 'function') _log = bus.log;
   if (bus && bus.exec) _exec = bus.exec;
 }
 
-// Owner token factory. Tokens are frozen little records so call sites stay greppable:
-// MI.walk(MOV.breach, ...) — the token names the subsystem, the class ranks it.
-export function miOwner(name, cls) { return Object.freeze({ o: name, c: cls }); }
+export function miOwner(name, cls) {
+  return Object.freeze({ o: String(name || 'nav'), c: Number.isFinite(cls) ? cls : 5 });
+}
+
+export const miClassToMbPrio = (c) => {
+  const n = Number(c);
+  if (!Number.isFinite(n)) return 5;
+  if (n <= 1) return 1;
+  if (n === 2) return 2;
+  if (n === 3) return 3;
+  if (n === 4) return 4;
+  if (n === 5) return 5;
+  return 6;
+};
+
+function clearExecPath() {
+  if (_exec && typeof _exec.clearPath === 'function') {
+    try {
+      _exec.clearPath();
+    } catch (_) {}
+  }
+}
+
+function capMapSize(map, limit = 256) {
+  if (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 export const MI = {
-  GRACE: 450,        // ms: winner freshness window (~3 logic frames) — a live owner holds its claim
-  MIN_DWELL: 700,    // ms: minimum tenure of a sticky winner before a same-class owner may take over
-  win: null,         // { owner, cls, since, lastAt, tgt, sticky } — the standing winner
-  denied: new Map(), // owner name -> last denied ts (defer-never-ban: clock-freeze source)
-  spans: [],         // resolver's OWN ledger: [{ o, cls, t0, t1, tgt }] capped — who owned movement when
+  GRACE: 450,
+  MIN_DWELL: 700,
+  win: null,
+  currentPathOwner: null,
+  denied: new Map(),
+  spans: [],
   _pairLogAt: new Map(),
+
+  _spanPushSeq: 0,
 
   _endSpan(now) {
     const w = this.win;
     if (!w) return;
     this.spans.push({ o: w.owner, cls: w.cls, t0: w.since, t1: now, tgt: w.tgt || '' });
+    this._spanPushSeq += 1;
     if (this.spans.length > 60) this.spans.splice(0, this.spans.length - 60);
   },
 
-  // Claim the movement frame for `own`. True = this owner drives; false = deferred.
-  // One readable line per contested frame (throttled per owner-pair) replaces the [MB] BLOCK spam.
+  _rollbackClaim(own, prevWin, prevSpanSeq) {
+    this.currentPathOwner = null;
+    clearExecPath();
+    if (this._spanPushSeq > prevSpanSeq && this.spans.length > 0) {
+      this.spans.pop();
+      this._spanPushSeq = prevSpanSeq;
+    }
+    const restoredPrev = Boolean(this.win && this.win.owner === own.o && prevWin && prevWin.owner !== own.o);
+    if (this.win && this.win.owner === own.o) {
+      this.win = restoredPrev ? prevWin : null;
+    }
+    if (restoredPrev) {
+      if (MB.hold.owner === own.o) MB.hold = { owner: '', prio: 9, at: 0 };
+      MB.set(prevWin.owner, miClassToMbPrio(prevWin.cls));
+    } else if (MB.cur.owner === own.o || MB.hold.owner === own.o) {
+      MB.release(own.o);
+    }
+  },
+
   claim(own, now, tgt, sticky) {
+    if (!own || typeof own.o !== 'string') return false;
+    const t = Number.isFinite(now) ? now : Date.now();
+    const mbPrio = miClassToMbPrio(own.c);
+
+    if (!MB.avail(own.o, mbPrio, t)) {
+      capMapSize(this.denied, 256);
+      this.denied.set(own.o, t);
+      const holder = MB.hold && MB.hold.owner ? MB.hold.owner : 'lock';
+      const pk = own.o + '<mb:' + holder;
+      if (t - (this._pairLogAt.get(pk) || 0) > 1500) {
+        capMapSize(this._pairLogAt, 256);
+        this._pairLogAt.set(pk, t);
+        _log(`[MI] ${own.o}(c${own.c}) deferred: MB holder ${holder}`);
+      }
+      return false;
+    }
+
     const w = this.win;
     if (w && w.owner !== own.o) {
-      const fresh = (now - w.lastAt) <= this.GRACE || (w.sticky && (now - w.since) <= this.MIN_DWELL);
+      const fresh =
+        (t >= w.lastAt && t - w.lastAt <= this.GRACE) || (w.sticky && t >= w.since && t - w.since <= this.MIN_DWELL);
       if (fresh && own.c >= w.cls) {
-        this.denied.set(own.o, now);
+        capMapSize(this.denied, 256);
+        this.denied.set(own.o, t);
         const pk = own.o + '<' + w.owner;
-        if (now - (this._pairLogAt.get(pk) || 0) > 1500) {
-          this._pairLogAt.set(pk, now);
+        if (t - (this._pairLogAt.get(pk) || 0) > 1500) {
+          capMapSize(this._pairLogAt, 256);
+          this._pairLogAt.set(pk, t);
           _log(`[MI] ${own.o}(c${own.c}) deferred: ${w.owner}(c${w.cls}) holds${w.tgt ? ` "${w.tgt}"` : ''}`);
         }
         return false;
       }
       if (fresh) _log(`[MI] ${own.o}(c${own.c}) preempts ${w.owner}(c${w.cls})${tgt ? ` -> "${tgt}"` : ''}`);
-      this._endSpan(now);
-      this.win = { owner: own.o, cls: own.c, since: now, lastAt: now, tgt: tgt || '', sticky: !!sticky };
+      this._endSpan(t);
+      this.win = { owner: own.o, cls: own.c, since: t, lastAt: t, tgt: tgt || '', sticky: !!sticky };
     } else if (w) {
-      w.lastAt = now; w.cls = own.c;
+      w.lastAt = t;
+      w.cls = own.c;
       if (tgt) w.tgt = tgt;
-      if (sticky) w.sticky = true;
+      w.sticky = !!sticky;
     } else {
-      this.win = { owner: own.o, cls: own.c, since: now, lastAt: now, tgt: tgt || '', sticky: !!sticky };
+      this.win = { owner: own.o, cls: own.c, since: t, lastAt: t, tgt: tgt || '', sticky: !!sticky };
     }
+
+    MB.set(own.o, mbPrio);
     return true;
   },
 
-  // Set/refresh the shared walker target (startWalkingTo). Returns 'deferred' or the walker's return.
   walk(own, x, y, name, pathType) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const prevWin = this.win && this.win.owner !== own.o ? { ...this.win } : null;
+    const prevSpanSeq = this._spanPushSeq;
     if (!this.claim(own, Date.now(), name, true)) return 'deferred';
-    return _exec ? _exec.startWalkingTo(x, y, name, pathType, own.o) : false;
+    if (!_exec) {
+      this._rollbackClaim(own, prevWin, prevSpanSeq);
+      return false;
+    }
+    let ok;
+    try {
+      ok = _exec.startWalkingTo(x, y, name, pathType, own.o);
+    } catch (_) {
+      this._rollbackClaim(own, prevWin, prevSpanSeq);
+      return false;
+    }
+    if (ok) {
+      this.currentPathOwner = own.o;
+    } else {
+      this._rollbackClaim(own, prevWin, prevSpanSeq);
+    }
+    return ok;
   },
 
-  // Step the shared path walker toward the current target. 'deferred' | 'no_path' | 'walking' | 'arrived' | 'stuck'.
   step(own) {
+    if (!own || typeof own.o !== 'string' || this.currentPathOwner !== own.o || !_exec) {
+      return 'no_path';
+    }
     if (!this.claim(own, Date.now(), null, true)) return 'deferred';
-    return _exec ? _exec.stepPathWalker() : 'no_path';
+    return _exec.stepPathWalker();
   },
 
-  // walk + step in one call (the dominant call-site pattern).
   walkStep(own, x, y, name, pathType) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return 'no_path';
     const now = Date.now();
+    const prevWin = this.win && this.win.owner !== own.o ? { ...this.win } : null;
+    const prevSpanSeq = this._spanPushSeq;
     if (!this.claim(own, now, name, true)) return 'deferred';
-    if (_exec) _exec.startWalkingTo(x, y, name, pathType, own.o);
-    return _exec ? _exec.stepPathWalker() : 'no_path';
+    if (!_exec) {
+      this._rollbackClaim(own, prevWin, prevSpanSeq);
+      return 'no_path';
+    }
+    let started;
+    try {
+      started = _exec.startWalkingTo(x, y, name, pathType, own.o);
+    } catch (_) {
+      this._rollbackClaim(own, prevWin, prevSpanSeq);
+      return 'no_path';
+    }
+    if (!started) {
+      this._rollbackClaim(own, prevWin, prevSpanSeq);
+      return 'no_path';
+    }
+    this.currentPathOwner = own.o;
+    return _exec.stepPathWalker();
   },
 
-  // Plant (stop movement). Sticky: a hold IS a commitment (loot dwells must not be stolen by nav).
   hold(own, force) {
+    if (!_exec) return false;
     if (!this.claim(own, Date.now(), null, true)) return 'deferred';
-    return _exec ? _exec.stop(!!force) : false;
+    if (this.currentPathOwner && this.currentPathOwner !== own.o) {
+      this.currentPathOwner = null;
+      clearExecPath();
+    }
+    return _exec.stop(!!force, own);
   },
 
-  // Dislodge/burst heading (non-sticky: a nudge must not buy the owner a dwell).
   nudge(own, angleDeg, dist, force) {
+    if (!_exec || !Number.isFinite(angleDeg) || !Number.isFinite(dist)) return false;
     if (!this.claim(own, Date.now(), null, false)) return 'deferred';
-    return _exec ? _exec.moveAngle(angleDeg, dist, !!force) : false;
+    if (this.currentPathOwner && this.currentPathOwner !== own.o) {
+      this.currentPathOwner = null;
+      clearExecPath();
+    }
+    return _exec.moveAngle(angleDeg, dist, !!force, own);
   },
 
-  // Raw grid heading (pack step-out etc.). Non-sticky.
   gridStep(own, dx, dy, force) {
+    if (!_exec || !Number.isFinite(dx) || !Number.isFinite(dy)) return false;
     if (!this.claim(own, Date.now(), null, false)) return 'deferred';
-    return _exec ? _exec.moveGrid(dx, dy, !!force) : false;
+    if (this.currentPathOwner && this.currentPathOwner !== own.o) {
+      this.currentPathOwner = null;
+      clearExecPath();
+    }
+    return _exec.moveGrid(dx, dy, !!force, own);
   },
 
-  // Direct steer toward a point (moveTowardGridPos — wall-probe steering, no shared-target change).
   direct(own, px, py, tx, ty) {
+    if (!_exec || !Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return false;
+    }
     if (!this.claim(own, Date.now(), null, true)) return 'deferred';
-    return _exec ? _exec.moveToward(px, py, tx, ty) : false;
+    if (this.currentPathOwner && this.currentPathOwner !== own.o) {
+      this.currentPathOwner = null;
+      clearExecPath();
+    }
+    return _exec.moveToward(px, py, tx, ty, own);
   },
 
-  // Was `owner` (or anyone, when owner omitted) denied the frame recently? Clock-freeze read.
   deniedRecently(now, ms, owner) {
-    if (owner !== undefined) return (now - (this.denied.get(owner) || 0)) < ms;
+    if (owner !== undefined) return now - (this.denied.get(owner) || 0) < ms;
     for (const t of this.denied.values()) if (now - t < ms) return true;
     return false;
   },
 
-  // Explicit hand-back (optional — going silent for GRACE is equivalent).
   release(ownerName) {
-    if (this.win && this.win.owner === ownerName) { this._endSpan(Date.now()); this.win = null; }
+    if (this.win && this.win.owner === ownerName) {
+      this._endSpan(Date.now());
+      this.win = null;
+    }
+    if (this.currentPathOwner === ownerName) {
+      this.currentPathOwner = null;
+      clearExecPath();
+    }
+    MB.release(ownerName);
   },
 
   reset() {
     this.win = null;
+    this.currentPathOwner = null;
+    clearExecPath();
     this.denied.clear();
     this.spans.length = 0;
     this._pairLogAt.clear();
+    MB.clear();
   },
 
   status() {
@@ -159,3 +263,13 @@ export const MI = {
     return w ? `${w.owner}(c${w.cls})${w.tgt ? ` "${w.tgt}"` : ''}` : '-';
   },
 };
+
+onSessionReset(() => {
+  MI.reset();
+});
+
+if (POE2Cache && typeof POE2Cache.onAreaChange === 'function') {
+  POE2Cache.onAreaChange(() => {
+    MI.reset();
+  });
+}
