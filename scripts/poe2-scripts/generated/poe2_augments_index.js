@@ -1,0 +1,410 @@
+
+export const AUGMENT_CATALOG_COUNT = 318;
+
+const AUGMENT_ROWS = Object.freeze([
+  ["Metadata/Items/SoulCores/AmanamusGaze","Amanamu's Gaze","AbyssalEye",60,"1 Ancient Augment",[["Body Armour","+2 to Armour per 1 Spirit"],["Boots","1% increased Movement Speed per 15 Spirit, up to a maximum of 40%; Other Modifiers to Movement Speed except for Sprinting do not apply"],["Helmet","Remove a Damaging Ailment when you use a Command Skill"]]],
+  ["Metadata/Items/SoulCores/AugmentAnoint","Raven-Touched Shard","CongealedMist",60,"1",[["Helmet","Raven-Touched"]]],
+  ["Metadata/Items/SoulCores/CarvedCunning","Carved Cunning","Idol",60,"1 Ancient Augment",[["Body Armour","Prevent +5% of Damage from Deflected Hits if you've; Deflected no Hits Recently"],["Boots","Gain Onslaught for 4 seconds when your Marks Activate"],["Helmet","Enemies which are on Full Life cannot Evade your Hits"]]],
+  ["Metadata/Items/SoulCores/CarvedMajesty","Carved Majesty","Idol",60,"1 Ancient Augment",[["Body Armour","+3 to Spirit per Idol socketed in your Equipment"],["Boots","1% increased Movement Speed while Sprinting per Persistent Minion"],["Gloves","Companions gain Onslaught for 4 seconds on Hitting your Marked targets"]]],
+  ["Metadata/Items/SoulCores/CarvedMischief","Carved Mischief","Idol",60,"1 Ancient Augment",[["Body Armour","200% increased Stun Threshold if you've been Stunned Recently"],["Gloves","+5% to maximum Block chance if you've Blocked a Hit with a Blocking Skill Recently"],["Helmet","Gain Guard equal to 10% of maximum Life for 4 seconds on taking Savage Hit"]]],
+  ["Metadata/Items/SoulCores/CarvedTenacity","Carved Tenacity","Idol",60,"1 Ancient Augment",[["Boots","Your speed is unaffected by Slows while Sprinting"],["Gloves","Enemies you Critically Hit get 100% reduced Life Regeneration Rate for 4 seconds"],["Helmet","Enemies have no Critical Damage Bonus for 4 seconds after you Blind them"]]],
+  ["Metadata/Items/SoulCores/EmergentInstinct","Emergent Instinct","Rune",60,"1 Ancient Augment",[["Body Armour","Thorns Damage is Lucky against targets with Fully Broken Armour"],["Gloves","Regenerate 5% of maximum Life per Second if you have used a Command Skill Recently"],["Helmet","Targets that are Blinded, Maimed, and Bleeding cannot Evade your Hits"]]],
+  ["Metadata/Items/SoulCores/EmergentPossibility","Emergent Possibility","Rune",60,"1 Ancient Augment",[["Body Armour","15% of Chaos Damage from Hits taken as Damage of a random Element"],["Boots","50% increased Runic Ward Regeneration Rate while Sprinting"],["Gloves","Gain 1% of Damage as Extra Damage of a random Element per; Rune Socketed in Equipped Items"]]],
+  ["Metadata/Items/SoulCores/EmergentProtection","Emergent Protection","Rune",60,"1 Ancient Augment",[["Boots","When you stop Sprinting, gain Guard equal to 4% of maximum Life per second spent Sprinting, up to a maximum of 20%, for 4 seconds"],["Gloves","Banners also grant 2% of Life Regenerated per second to affected targets"],["Helmet","Gain 1 Endurance Charge on reaching Low Life, only once every 2 seconds"]]],
+  ["Metadata/Items/SoulCores/EmergentVigour","Emergent Vigour","Rune",60,"1 Ancient Augment",[["Body Armour","Gain Maximum Energy Shield equal to 50% of total; Strength Requirements of Equipped Armour Items"],["Boots","Hits against you have no Critical Damage Bonus while on Consecrated Ground"],["Helmet","+1 to maximum Life per 8 Armour on Equipped Helmet"]]],
+  ["Metadata/Items/SoulCores/IdolCorrupted1","Idol of the Sycophant","Idol",50,"1",[["Martial Weapon Wand or Staff","Gain 20% of Damage as Extra Damage of a random Element | -20% to all Elemental Resistances"],["Sceptre","Companions in your Presence Gain 20% of Damage as Extra Damage of a random Element | Companions in your Presence have -20% to all Elemental Resistances"]]],
+  ["Metadata/Items/SoulCores/IdolCorrupted2","Idol of the Martyr","Idol",50,"1",[["Martial Weapon Wand or Staff","Meta Skills gain 40% increased Energy | 25% reduced Spirit"],["Sceptre","Aura Skills have 25% increased Magnitudes | 40% reduced Presence Area of Effect"]]],
+  ["Metadata/Items/SoulCores/IdolCorrupted3","Idol of the Pharisee","Idol",50,"1",[["Martial Weapon Wand or Staff","Gain 2% of Damage as Extra Physical Damage per ten percent missing Mana | 30% reduced maximum Mana"],["Sceptre","Minions deal 60% increased Damage with Command Skills | 30% reduced Mana Cost Efficiency of Command Skills"]]],
+  ["Metadata/Items/SoulCores/IdolHawk","Hawk Idol","Idol",50,"1",[["Body Armour","10% increased Deflection Rating"],["Sceptre","Companions have 12% increased Attack Speed"]]],
+  ["Metadata/Items/SoulCores/IdolPanther","Panther Idol","Idol",50,"1",[["Body Armour","+10% of Armour also applies to Chaos Damage"],["Sceptre","Minions have +20% to Chaos Resistance"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial1","Idol of Greust","Idol",50,"1",[["Buckler or Targe","Gain Deflection Rating equal to 20% of Evasion Rating"],["Non-parrying Shields","+25% of Armour also applies to Elemental Damage"],["Sceptre","Companions deal 10% more Damage for each different type of dead Companion you have"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial2","Idol of Yeena","Idol",50,"1",[["Boots","30% increased Skill Effect Duration for Plant Skills"],["Sceptre","Plants have a 25% chance to immediately Overgrow when they enter your Presence for the first time"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial3","Idol of Eramir","Idol",50,"1",[["Body Armour","Skills have 10% chance to not remove Charges but still count as consuming them"],["Sceptre","Allies in your Presence share Charges with you"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial4","Idol of Oak","Idol",50,"1",[["Boots","15% chance when you gain an Endurance Charge to gain an additional Endurance Charge"],["Sceptre","If you would gain an Endurance Charge, Allies in your Presence gain that Charge instead"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial5","Idol of Alira","Idol",50,"1",[["Helmet","15% chance when you gain a Power Charge to gain an additional Power Charge"],["Sceptre","If you would gain a Power Charge, Allies in your Presence gain that Charge instead"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial6","Idol of Kraityn","Idol",50,"1",[["Gloves","15% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge"],["Sceptre","If you would gain a Frenzy Charge, Allies in your Presence gain that Charge instead"]]],
+  ["Metadata/Items/SoulCores/IdolSpecial7","Idol of Silk","Idol",50,"1",[["Sceptre","Companions in your Presence gain 1 Rage on hit"],["Shield","15% increased Block chance while your Companion is in your Presence"]]],
+  ["Metadata/Items/SoulCores/IdolStoat","Stoat Idol","Idol",50,"1",[["Body Armour","5% of Damage taken bypasses Energy Shield"],["Sceptre","Companions have 25% increased maximum Life"]]],
+  ["Metadata/Items/SoulCores/KurgalsGaze","Kurgal's Gaze","AbyssalEye",60,"1 Ancient Augment",[["Boots","15% increased Mana Cost Efficiency if you haven't Dodge Rolled Recently"],["Gloves","40% increased effect of Arcane Surge on you"],["Helmet","Increases and Reductions to Life Regeneration Rate also apply to Mana Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneAccuracy","Vision Rune","Rune",15,"",[["Armour","12% increased Life and Mana Recovery from Flasks"],["Martial Weapon","+90 to Accuracy Rating"],["Wand or Staff","20% increased Critical Hit Chance for Spells"]]],
+  ["Metadata/Items/SoulCores/RuneAccuracyGreater","Greater Vision Rune","Rune",30,"",[["Armour","16% increased Life and Mana Recovery from Flasks"],["Martial Weapon","+120 to Accuracy Rating"],["Wand or Staff","24% increased Critical Hit Chance for Spells"]]],
+  ["Metadata/Items/SoulCores/RuneAccuracyLesser","Lesser Vision Rune","Rune",0,"",[["Armour","8% increased Life and Mana Recovery from Flasks"],["Martial Weapon","+60 to Accuracy Rating"],["Wand or Staff","16% increased Critical Hit Chance for Spells"]]],
+  ["Metadata/Items/SoulCores/RuneAccuracyPerfect","Perfect Vision Rune","Rune",50,"",[["Armour","20% increased Life and Mana Recovery from Flasks"],["Martial Weapon","+150 to Accuracy Rating"],["Wand or Staff","28% increased Critical Hit Chance for Spells"]]],
+  ["Metadata/Items/SoulCores/RuneCold","Glacial Rune","Rune",15,"",[["Armour","+14% to Cold Resistance"],["Martial Weapon","Adds 6 to 10 Cold Damage"],["Wand or Staff","Gain 14% of Damage as Extra Cold Damage"]]],
+  ["Metadata/Items/SoulCores/RuneColdGreater","Greater Glacial Rune","Rune",30,"",[["Armour","+18% to Cold Resistance"],["Martial Weapon","Adds 9 to 15 Cold Damage"],["Wand or Staff","Gain 16% of Damage as Extra Cold Damage"]]],
+  ["Metadata/Items/SoulCores/RuneColdLesser","Lesser Glacial Rune","Rune",0,"",[["Armour","+10% to Cold Resistance"],["Martial Weapon","Adds 3 to 5 Cold Damage"],["Wand or Staff","Gain 12% of Damage as Extra Cold Damage"]]],
+  ["Metadata/Items/SoulCores/RuneColdPerfect","Perfect Glacial Rune","Rune",50,"",[["Armour","+22% to Cold Resistance"],["Martial Weapon","Adds 16 to 20 Cold Damage"],["Wand or Staff","Gain 18% of Damage as Extra Cold Damage"]]],
+  ["Metadata/Items/SoulCores/RuneConvertChaos","Betrayal of Aldur","Rune",0,"",[["Martial Or Caster Weapon","Transforms all Fire, Cold and Lightning modifiers on the item into equivalent Chaos modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneConvertCold","Breath of Aldur","Rune",0,"",[["Martial Or Caster Weapon","When socketed, transforms all Fire and Lightning modifiers to equivalent Cold modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneConvertFire","Passion of Aldur","Rune",0,"",[["Martial Or Caster Weapon","Transforms all Cold and Lightning modifiers on the item into equivalent Fire modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneConvertLightning","Ire of Aldur","Rune",0,"",[["Martial Or Caster Weapon","Transforms all Fire and Cold modifiers on the item into equivalent Lightning modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneDexterity","Adept Rune","Rune",15,"",[["All","+9 to Dexterity"]]],
+  ["Metadata/Items/SoulCores/RuneDexterityGreater","Greater Adept Rune","Rune",30,"",[["All","+12 to Dexterity"]]],
+  ["Metadata/Items/SoulCores/RuneDexterityLesser","Lesser Adept Rune","Rune",0,"",[["All","+6 to Dexterity"]]],
+  ["Metadata/Items/SoulCores/RuneDexterityPerfect","Perfect Adept Rune","Rune",50,"",[["All","+15 to Dexterity"]]],
+  ["Metadata/Items/SoulCores/RuneEnhance","Iron Rune","Rune",15,"",[["Armour","16% increased Armour, Evasion and Energy Shield"],["Martial Weapon","16% increased Physical Damage"],["Wand or Staff","40% increased Spell Damage"]]],
+  ["Metadata/Items/SoulCores/RuneEnhanceGreater","Greater Iron Rune","Rune",30,"",[["Armour","18% increased Armour, Evasion and Energy Shield"],["Martial Weapon","18% increased Physical Damage"],["Wand or Staff","50% increased Spell Damage"]]],
+  ["Metadata/Items/SoulCores/RuneEnhanceLesser","Lesser Iron Rune","Rune",0,"",[["Armour","14% increased Armour, Evasion and Energy Shield"],["Martial Weapon","14% increased Physical Damage"],["Wand or Staff","25% increased Spell Damage"]]],
+  ["Metadata/Items/SoulCores/RuneEnhancePerfect","Perfect Iron Rune","Rune",50,"",[["Armour","20% increased Armour, Evasion and Energy Shield"],["Martial Weapon","20% increased Physical Damage"],["Wand or Staff","60% increased Spell Damage"]]],
+  ["Metadata/Items/SoulCores/RuneFire","Desert Rune","Rune",15,"",[["Armour","+14% to Fire Resistance"],["Martial Weapon","Adds 7 to 11 Fire Damage"],["Wand or Staff","Gain 14% of Damage as Extra Fire Damage"]]],
+  ["Metadata/Items/SoulCores/RuneFireGreater","Greater Desert Rune","Rune",30,"",[["Armour","+18% to Fire Resistance"],["Martial Weapon","Adds 13 to 16 Fire Damage"],["Wand or Staff","Gain 16% of Damage as Extra Fire Damage"]]],
+  ["Metadata/Items/SoulCores/RuneFireLesser","Lesser Desert Rune","Rune",0,"",[["Armour","+10% to Fire Resistance"],["Martial Weapon","Adds 4 to 6 Fire Damage"],["Wand or Staff","Gain 12% of Damage as Extra Fire Damage"]]],
+  ["Metadata/Items/SoulCores/RuneFirePerfect","Perfect Desert Rune","Rune",50,"",[["Armour","+22% to Fire Resistance"],["Martial Weapon","Adds 17 to 20 Fire Damage"],["Wand or Staff","Gain 18% of Damage as Extra Fire Damage"]]],
+  ["Metadata/Items/SoulCores/RuneIntelligence","Resolve Rune","Rune",15,"",[["All","+9 to Intelligence"]]],
+  ["Metadata/Items/SoulCores/RuneIntelligenceGreater","Greater Resolve Rune","Rune",30,"",[["All","+12 to Intelligence"]]],
+  ["Metadata/Items/SoulCores/RuneIntelligenceLesser","Lesser Resolve Rune","Rune",0,"",[["All","+6 to Intelligence"]]],
+  ["Metadata/Items/SoulCores/RuneIntelligencePerfect","Perfect Resolve Rune","Rune",50,"",[["All","+15 to Intelligence"]]],
+  ["Metadata/Items/SoulCores/RuneLife","Body Rune","Rune",15,"",[["Armour","+60 to maximum Life"],["Martial Weapon","Leeches 6% of Physical Damage as Life"],["Wand or Staff","+45 to maximum Energy Shield"]]],
+  ["Metadata/Items/SoulCores/RuneLifeGreater","Greater Body Rune","Rune",30,"",[["Armour","+75 to maximum Life"],["Martial Weapon","Leeches 7% of Physical Damage as Life"],["Wand or Staff","+60 to maximum Energy Shield"]]],
+  ["Metadata/Items/SoulCores/RuneLifeLesser","Lesser Body Rune","Rune",0,"",[["Armour","+30 to maximum Life"],["Martial Weapon","Leeches 5% of Physical Damage as Life"],["Wand or Staff","+30 to maximum Energy Shield"]]],
+  ["Metadata/Items/SoulCores/RuneLifePerfect","Perfect Body Rune","Rune",50,"",[["Armour","+90 to maximum Life"],["Martial Weapon","Leeches 8% of Physical Damage as Life"],["Wand or Staff","+75 to maximum Energy Shield"]]],
+  ["Metadata/Items/SoulCores/RuneLifeRecovery","Rebirth Rune","Rune",15,"",[["Armour","Regenerate 0.4% of maximum Life per second"],["Martial Weapon","Gain 25 Life per enemy killed"],["Wand or Staff","8% increased Energy Shield Recharge Rate"]]],
+  ["Metadata/Items/SoulCores/RuneLifeRecoveryGreater","Greater Rebirth Rune","Rune",30,"",[["Armour","Regenerate 0.45% of maximum Life per second"],["Martial Weapon","Gain 35 Life per enemy killed"],["Wand or Staff","10% increased Energy Shield Recharge Rate"]]],
+  ["Metadata/Items/SoulCores/RuneLifeRecoveryLesser","Lesser Rebirth Rune","Rune",0,"",[["Armour","Regenerate 0.35% of maximum Life per second"],["Martial Weapon","Gain 15 Life per enemy killed"],["Wand or Staff","6% increased Energy Shield Recharge Rate"]]],
+  ["Metadata/Items/SoulCores/RuneLifeRecoveryPerfect","Perfect Rebirth Rune","Rune",50,"",[["Armour","Regenerate 0.5% of maximum Life per second"],["Martial Weapon","Gain 45 Life per enemy killed"],["Wand or Staff","12% increased Energy Shield Recharge Rate"]]],
+  ["Metadata/Items/SoulCores/RuneLightning","Storm Rune","Rune",15,"",[["Armour","+14% to Lightning Resistance"],["Martial Weapon","Adds 1 to 20 Lightning Damage"],["Wand or Staff","Gain 14% of Damage as Extra Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/RuneLightningGreater","Greater Storm Rune","Rune",30,"",[["Armour","+18% to Lightning Resistance"],["Martial Weapon","Adds 1 to 30 Lightning Damage"],["Wand or Staff","Gain 16% of Damage as Extra Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/RuneLightningLesser","Lesser Storm Rune","Rune",0,"",[["Armour","+10% to Lightning Resistance"],["Martial Weapon","Adds 1 to 10 Lightning Damage"],["Wand or Staff","Gain 12% of Damage as Extra Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/RuneLightningPerfect","Perfect Storm Rune","Rune",50,"",[["Armour","+22% to Lightning Resistance"],["Martial Weapon","Adds 1 to 40 Lightning Damage"],["Wand or Staff","Gain 18% of Damage as Extra Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/RuneMana","Mind Rune","Rune",15,"",[["Armour","+30 to maximum Mana"],["Martial Weapon","Leeches 6% of Physical Damage as Mana"],["Wand or Staff","+60 to maximum Mana"]]],
+  ["Metadata/Items/SoulCores/RuneManaGreater","Greater Mind Rune","Rune",30,"",[["Armour","+40 to maximum Mana"],["Martial Weapon","Leeches 7% of Physical Damage as Mana"],["Wand or Staff","+75 to maximum Mana"]]],
+  ["Metadata/Items/SoulCores/RuneManaLesser","Lesser Mind Rune","Rune",0,"",[["Armour","+20 to maximum Mana"],["Martial Weapon","Leeches 5% of Physical Damage as Mana"],["Wand or Staff","+45 to maximum Mana"]]],
+  ["Metadata/Items/SoulCores/RuneManaPerfect","Perfect Mind Rune","Rune",50,"",[["Armour","+50 to maximum Mana"],["Martial Weapon","Leeches 8% of Physical Damage as Mana"],["Wand or Staff","+90 to maximum Mana"]]],
+  ["Metadata/Items/SoulCores/RuneManaRecovery","Inspiration Rune","Rune",15,"",[["Armour","15% increased Mana Regeneration Rate"],["Martial Weapon","Gain 20 Mana per enemy killed"],["Wand or Staff","25% increased Mana Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneManaRecoveryGreater","Greater Inspiration Rune","Rune",30,"",[["Armour","18% increased Mana Regeneration Rate"],["Martial Weapon","Gain 30 Mana per enemy killed"],["Wand or Staff","30% increased Mana Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneManaRecoveryLesser","Lesser Inspiration Rune","Rune",0,"",[["Armour","12% increased Mana Regeneration Rate"],["Martial Weapon","Gain 10 Mana per enemy killed"],["Wand or Staff","20% increased Mana Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneManaRecoveryPerfect","Perfect Inspiration Rune","Rune",50,"",[["Armour","21% increased Mana Regeneration Rate"],["Martial Weapon","Gain 40 Mana per enemy killed"],["Wand or Staff","35% increased Mana Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients1","Ancient Rune of Splinters","Rune",30,"1",[["Bow","Bow Attacks have +50% Surpassing chance to fire an additional Projectile"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients10","Ancient Rune of the Horde","Rune",30,"1",[["Sceptre","Minions have 8% increased Attack and Cast Speed"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients11","Ancient Rune of Animosity","Rune",30,"1",[["Talisman","Gain 2 Druidic Prowess when you Heavy Stun a Rare or Unique Enemy"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients12","Ancient Rune of Detonation","Rune",30,"1",[["Crossbow","Grenades have 10% chance to activate a second time"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients13","Ancient Rune of Retaliation","Rune",30,"1",[["Shield","8% increased Attack Speed if you have Blocked Recently"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients14","Rune of Vitality","Rune",15,"1",[["Martial Or Caster Weapon","+80 to maximum Life"],["Shield","Recover 15 Life when you Block"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients15","Rune of the Hunt","Rune",15,"1",[["Boots","8% increased Movement Speed while Sprinting"],["Sceptre","Companions deal 30% increased Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients16","Rune of Liberation","Rune",15,"1",[["Boots","+0.3 metres to Dodge Roll distance"],["Martial Or Caster Weapon","+1 Charm Slot"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients17","Rune of Culmination","Rune",15,"1",[["Gloves","50% chance to build an additional Combo on Hit"],["One Hand Mace or Quarterstaff","Rolls only the minimum or maximum Damage value for Physical Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients18","Rune of Renown","Rune",15,"1",[["Caster Weapon","Archon recovery period expires 30% faster"],["Gloves","50% increased Glory generation"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients19","Rune of Accumulation","Rune",15,"1",[["Crossbow Bow or Spear","On Hitting an enemy, gains maximum added Cold damage equal to the enemy's Power for 20 seconds, up to a total of 32"],["Gloves","Gain 3 Life per Enemy Hit with Attacks | Gain 1 Mana per Enemy Hit with Attacks"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients2","Ancient Rune of Dueling","Rune",30,"1",[["Buckler or Targe","30% increased Parried Debuff Magnitude"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients20","Rune of Foundations","Rune",15,"1",[["Body Armour","+30 to Armour | +30 to Evasion Rating | +10 to maximum Energy Shield"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients21","Rune of the Prism","Rune",15,"1",[["Body Armour","+20% to all Elemental Resistances | -10% to all Maximum Elemental Resistances"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients22","Rune of the Blossom","Rune",15,"1",[["Body Armour","+50 to Spirit | -1 to Spirit per 2 Levels"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients23","Rune of Consistency","Rune",15,"1",[["Caster Weapon","50% increased Spell Damage while your Companion is in your Presence"],["Helmet","200% increased Critical Hit Chance | You have no Critical Damage Bonus"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients24","Rune of Reach","Rune",15,"1",[["Helmet","Remnants you create have 15% increased effect"],["Wand or Staff","Remnants can be collected from 50% further away | Remnants you create have 25% reduced effect"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients25","Rune of Vital Flame","Rune",15,"1",[["Maces or Talisman","Adds 13 to 16 Fire Damage | 15% of Skill Mana Costs Converted to Life Costs"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients26","Rune of Confrontation","Rune",15,"1",[["Quarterstaff or Spear","Gain 4 Rage on Melee Hit | -10 to Maximum Rage"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients27","Ancient Rune of Extraction","Rune",30,"1",[["Dagger","30% Surpassing chance to extract an additional Impale"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients28","Ancient Rune of Blades","Rune",30,"1",[["Sword","20% reduced Movement Speed Penalty while Readied"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients29","Ancient Rune of Mechanism","Rune",30,"1",[["Trap","Traps have 15% Surpassing Chance to Rearm"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients3","Ancient Rune of the Titan","Rune",30,"1",[["Two Hand Mace","10% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients4","Ancient Rune of Shattering","Rune",30,"1",[["One Hand Mace","40% increased effect of Fully Broken Armour"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients5","Ancient Rune of Prowess","Rune",30,"1",[["Spear","30% chance when you gain a Charge to gain an additional Charge"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients6","Ancient Rune of Control","Rune",30,"1",[["Quarterstaff","50% increased Immobilisation Buildup"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients7","Ancient Rune of Discovery","Rune",30,"1",[["Staff","30% chance to create an additional Remnant"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients8","Ancient Rune of Decay","Rune",30,"1",[["Wand","25% increased Withered Magnitude"]]],
+  ["Metadata/Items/SoulCores/RuneOfTheAncients9","Ancient Rune of Witchcraft","Rune",30,"1",[["Focus","40% increased Area of Effect of Curses"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyAdoniasEgo","Legacy of Adonia's Ego","Rune",65,"1 Aldur's Legacy",[["Wand","+1 to Maximum Power Charges"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyAegisAurora","Legacy of Aegis Aurora","Rune",65,"1 Aldur's Legacy",[["Shield","+5% Chance to Block"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyAlkemEira","Legacy of Alkem Eira","Rune",65,"1 Aldur's Legacy",[["Shield","30% of damage Blocked is Recouped as Mana"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyAmorMandragora","Legacy of Amor Mandragora","Rune",65,"1 Aldur's Legacy",[["Talisman","Gain 1 Druidic Prowess for every 20 total Rage spent"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyAshrend","Legacy of Ashrend","Rune",65,"1 Aldur's Legacy",[["Body Armour","Cannot be Ignited | -10 Physical Damage taken from Attack Hits"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBlackbraid","Legacy of Blackbraid","Rune",65,"1 Aldur's Legacy",[["Body Armour","+50% of Armour also applies to Elemental Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBluetongue","Legacy of Bluetongue","Rune",65,"1 Aldur's Legacy",[["One Hand Sword","75% increased Damage while on Low Mana"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBrainRattler","Legacy of Brain Rattler","Rune",65,"1 Aldur's Legacy",[["Two Hand Mace","All damage with this Weapon causes Electrocution buildup"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBramblejack","Legacy of Bramblejack","Rune",65,"1 Aldur's Legacy",[["Body Armour","250% of Melee Physical Damage taken reflected to Attacker"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBriarpatch","Legacy of Briarpatch","Rune",65,"1 Aldur's Legacy",[["Boots","+15% to Thorns Critical Hit Chance"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBriskwrap","Legacy of Briskwrap","Rune",65,"1 Aldur's Legacy",[["Body Armour","Gain Deflection Rating equal to 30% of Evasion Rating"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBristleboar","Legacy of Bristleboar","Rune",65,"1 Aldur's Legacy",[["Body Armour","Gain 5 Rage when Hit by an Enemy | Every Rage also grants 1 Life Regeneration per second"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBrynhandsMark","Legacy of Brynhand's Mark","Rune",65,"1 Aldur's Legacy",[["One Hand Mace","Causes Double Stun Buildup"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyBushwhack","Legacy of Bushwhack","Rune",65,"1 Aldur's Legacy",[["Boots","Physical Damage is Pinning"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyCandlemaker","Legacy of Candlemaker","Rune",65,"1 Aldur's Legacy",[["Gloves","Flammability Magnitude is doubled | 40% increased Fire Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyChernobogsPillar","Legacy of Chernobog's Pillar","Rune",65,"1 Aldur's Legacy",[["Shield","Gain 1% of damage as Fire damage per 2% Chance to Block"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyCrownofThorns","Legacy of Crown of Thorns","Rune",65,"1 Aldur's Legacy",[["Helmet","Pain Attunement"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyCursecarver","Legacy of Cursecarver","Rune",65,"1 Aldur's Legacy",[["Wand","+3 to Level of all Curse Skills"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyDeathblow","Legacy of Deathblow","Rune",65,"1 Aldur's Legacy",[["Gloves","Culling Strike"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyDeidbell","Legacy of Deidbell","Rune",65,"1 Aldur's Legacy",[["Helmet","Warcries Explode Corpses dealing 10% of their Life as Physical Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyDionadair","Legacy of Dionadair","Rune",65,"1 Aldur's Legacy",[["Shield","Stun Threshold is Doubled while Blocking"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyDuality","Legacy of Duality","Rune",65,"1 Aldur's Legacy",[["Quarterstaff","Gain 250 Guard for 0.5 seconds per Combo expended when using Skills"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyDunkelhalt","Legacy of Dunkelhalt","Rune",65,"1 Aldur's Legacy",[["Buckler","50% increased Parried Debuff Magnitude"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyDuskVigil","Legacy of Dusk Vigil","Rune",65,"1 Aldur's Legacy",[["Staff","Gain 30% of Physical Damage as Extra Fire Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyEdyrnsTusks","Legacy of Edyrn's Tusks","Rune",65,"1 Aldur's Legacy",[["Body Armour","120 to 160 Physical Thorns damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyElevore","Legacy of Elevore","Rune",65,"1 Aldur's Legacy",[["Helmet","Use a Random Charm when you Deflect a Hit"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyEriansCobble","Legacy of Erian's Cobble","Rune",65,"1 Aldur's Legacy",[["Helmet","+30 to Accuracy Rating | +10 to maximum Life | +10 to maximum Mana | 10% increased Rarity of Items found | 10% increased Critical Hit Chance | +5 to all Attributes | +5% to all Elemental Resistances | 3 Life Regeneration per second"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyErvigsCane","Legacy of Ervig's Cane","Rune",65,"1 Aldur's Legacy",[["Staff","Enemies you Heavy Stun are permanently Crushed"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyEyesOfTheRunefather","Legacy of Eyes of the Runefather","Rune",65,"1 Aldur's Legacy",[["Shield","Off-hand Hits inflict Runefather's Challenge"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyEzomytePeak","Legacy of Ezomyte Peak","Rune",65,"1 Aldur's Legacy",[["Helmet","15% increased Area of Effect | Unwavering Stance"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyFacebreaker","Legacy of Facebreaker","Rune",65,"1 Aldur's Legacy",[["Gloves","+1 to Armour per Strength"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyFoxshade","Legacy of Foxshade","Rune",65,"1 Aldur's Legacy",[["Body Armour","10% increased Movement Speed when on Full Life | 100% increased Evasion Rating when on Full Life"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyGatecrasher","Legacy of Gatecrasher","Rune",65,"1 Aldur's Legacy",[["Crossbow","Physical Damage from Hits also Contributes to Shock Chance"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyGreentusk","Legacy of Greentusk","Rune",65,"1 Aldur's Legacy",[["One Hand Sword","Parried Debuff lasts for an additional +1 second"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyGreymake","Legacy of Greymake","Rune",65,"1 Aldur's Legacy",[["Helmet","+50 to all Attributes"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyHoghunt","Legacy of Hoghunt","Rune",65,"1 Aldur's Legacy",[["Two Hand Mace","+3% to Critical Hit Chance | Maim on Critical Hit"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyHornsofBynden","Legacy of Horns of Brynden","Rune",65,"1 Aldur's Legacy",[["Helmet","Every Rage also grants 1% increased Armour | Gain 1 Rage on Melee Hit"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyHrimnorsHymn","Legacy of Hrimnor's Hymn","Rune",65,"1 Aldur's Legacy",[["Two Hand Mace","40% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyIronbound","Legacy of Ironbound","Rune",65,"1 Aldur's Legacy",[["Bow","Hits with this weapon have 1 to 3 Added Physical Damage per 1% Block Chance"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyKeeperoftheArc","Legacy of Keeper of the Arc","Rune",65,"1 Aldur's Legacy",[["Helmet","Runic Influx"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyKingsguard","Legacy of Kingsguard","Rune",65,"1 Aldur's Legacy",[["Body Armour","Recover 5% of maximum Life for each Endurance Charge consumed"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyLegionstride","Legacy of Legionstride","Rune",65,"1 Aldur's Legacy",[["Boots","+10% to Block chance"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyLifesprig","Legacy of Lifesprig","Rune",65,"1 Aldur's Legacy",[["Wand","After spending 200 mana your next Plant skill will be Overgrown"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyMjölner","Legacy of Mj lner","Rune",65,"1 Aldur's Legacy",[["One Hand Mace","+200 Intelligence Requirement | +3 to Level of all Lightning Skills"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyNorthpaw","Legacy of Northpaw","Rune",65,"1 Aldur's Legacy",[["Gloves","Base Critical Hit Chance for Attacks with Weapons is 7%"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyOaksworn","Legacy of Oaksworn","Rune",65,"1 Aldur's Legacy",[["Shield","50% increased Life Regeneration rate"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyObernsBastion","Legacy of Obern's Bastion","Rune",65,"1 Aldur's Legacy",[["Boots","200% increased Stun Recovery"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyOlrovasara","Legacy of Olrovasara","Rune",65,"1 Aldur's Legacy",[["One Hand Mace","On Hitting an enemy, gains maximum added Lightning damage equal to; the enemy's Power for 20 seconds, up to a total of 120"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyQuillRain","Legacy of Quill Rain","Rune",65,"1 Aldur's Legacy",[["Bow","50% increased Attack Speed | 20% less Attack Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyRedbeak","Legacy of Redbeak","Rune",65,"1 Aldur's Legacy",[["One Hand Sword","75% increased Damage while on Low Life"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyRondeldeEzo","Legacy of Rondel de Ezo","Rune",65,"1 Aldur's Legacy",[["Buckler","Curse Enemies with Enfeeble on Block"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyRuneseekersCall","Legacy of Runeseeker's Call","Rune",65,"1 Aldur's Legacy",[["Wand","65% increased effect of Socketed Runes"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacySerlesGrit","Legacy of Serle's Grit","Rune",65,"1 Aldur's Legacy",[["One Hand Mace","Maximum Quality is 40%"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacySeskesSpoon","Legacy of Seske's Spoon","Rune",65,"1 Aldur's Legacy",[["Dagger","Hits Daze enemies that are on full life"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyShiversting","Legacy of Shiversting","Rune",65,"1 Aldur's Legacy",[["Two Hand Sword","Cannot be Frozen"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacySpitefulFloret","Legacy of Spiteful Floret","Rune",65,"1 Aldur's Legacy",[["Talisman","Every 5 Rage also grants 5% of Damage taken Recouped as Life"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyStarkonjasHead","Legacy of Starkonja's Head","Rune",65,"1 Aldur's Legacy",[["Helmet","5% of Damage from Hits is taken from your Damageable Companion's Life before you | 100% increased Global Evasion Rating when on Low Life"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacySvalinn","Legacy of Svalinn","Rune",65,"1 Aldur's Legacy",[["Shield","Chance to Block Damage is Lucky | You take 20% of damage from Blocked Hits"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheBloodThorn","Legacy of The Blood Thorn","Rune",65,"1 Aldur's Legacy",[["Quarterstaff","Adds 10 to 17 Physical Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheFallenFormation","Legacy of The Fallen Formation","Rune",65,"1 Aldur's Legacy",[["Body Armour","Allies in your Presence Regenerate Life equal to 2% of your maximum Life per second | Allies in your Presence Regenerate Mana equal to 2% of your maximum Mana per second"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheKnight-errant","Legacy of The Knight-errant","Rune",65,"1 Aldur's Legacy",[["Boots","Iron Reflexes"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheSentry","Legacy of The Sentry","Rune",65,"1 Aldur's Legacy",[["Quarterstaff","100% increased Flammability Magnitude | Adds 23 to 34 Fire damage to Attacks"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheSmilingKnight","Legacy of The Smiling Knight","Rune",65,"1 Aldur's Legacy",[["Helmet","50% chance to Aggravate Bleeding on targets you Critically Hit with Attacks"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheUnleashed","Legacy of The Unleashed","Rune",65,"1 Aldur's Legacy",[["Body Armour","20% of Damage taken from Hits bypasses Energy Shield if Energy Shield is below half"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTheVileKnight","Legacy of The Vile Knight","Rune",65,"1 Aldur's Legacy",[["Helmet","Deal 4% increased Damage with Hits to Rare or Unique Enemies for each second they've ever been in your Presence, up to a maximum of 200%"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTrampletoe","Legacy of Trampletoe","Rune",65,"1 Aldur's Legacy",[["Boots","Deal 10% of Overkill damage to enemies within 2 metres of the enemy killed"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTrenchtimbre","Legacy of Trenchtimbre","Rune",65,"1 Aldur's Legacy",[["One Hand Mace","Increases and Reductions to Minion Attack Speed also affect you"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTwistedEmpyrean","Legacy of Twisted Empyrean","Rune",65,"1 Aldur's Legacy",[["Two Hand Mace","Attacks with this Weapon have Added Cold Damage equal to 6% to 10% of maximum Mana"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyTyrannysGrip","Legacy of Tyranny's Grip","Rune",65,"1 Aldur's Legacy",[["Spear","Strikes deal Splash Damage"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyWanderlust","Legacy of Wanderlust","Rune",65,"1 Aldur's Legacy",[["Boots","66% reduced Slowing Potency of Debuffs on You"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyWingsofCaelyn","Legacy of Wings of Caelyn","Rune",65,"1 Aldur's Legacy",[["Helmet","Every Rage also grants 1% increased Stun Threshold | Gain 1 Rage on Melee Hit"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyWintersBite","Legacy of Winter's Bite","Rune",65,"1 Aldur's Legacy",[["Dagger","Treat Cold Damage as though it was Physical for determining Impale Magnitude"]]],
+  ["Metadata/Items/SoulCores/RuneOlrothsLegacyWulfsbane","Legacy of Wulfsbane","Rune",65,"1 Aldur's Legacy",[["Shield","Intimidate Enemies on Block for 8 seconds"]]],
+  ["Metadata/Items/SoulCores/RunePhysical","Tempered Rune","Rune",15,"",[["Armour","14 to 21 Physical Thorns damage"],["Martial Weapon","Adds 6 to 9 Physical Damage"]]],
+  ["Metadata/Items/SoulCores/RunePhysicalGreater","Greater Tempered Rune","Rune",30,"",[["Armour","31 to 52 Physical Thorns damage"],["Martial Weapon","Adds 9 to 12 Physical Damage"]]],
+  ["Metadata/Items/SoulCores/RunePhysicalLesser","Lesser Tempered Rune","Rune",0,"",[["Armour","6 to 9 Physical Thorns damage"],["Martial Weapon","Adds 3 to 4 Physical Damage"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial1","Greater Rune of Leadership","Rune",0,"",[["Armour","Minions take 10% of Physical Damage as Lightning Damage"],["Martial Weapon","Minions Gain 10% of their Physical Damage as Extra Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial10","Craiceann's Rune of Warding","Rune",50,"1",[["Body Armour","50% reduced effect of Curses on you"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial11","Saqawal's Rune of Memory","Rune",50,"1",[["Helmet","2% increased Experience gain"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial12","Saqawal's Rune of Erosion","Rune",50,"1",[["Helmet","25% increased Exposure Effect"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial13","Farrul's Rune of the Hunt","Rune",50,"1",[["Martial Weapon","50% increased Attack Damage against Rare or Unique Enemies"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial14","Craiceann's Rune of Recovery","Rune",50,"1",[["Body Armour","30% increased Energy Shield Recharge Rate"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial15","Courtesan Mannan's Rune of Cruelty","Rune",50,"1",[["Gloves","20% increased Magnitude of Damaging Ailments you inflict"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial16","Thane Grannell's Rune of Mastery","Rune",50,"1",[["Gloves","30% increased Magnitude of Non-Damaging Ailments you inflict"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial17","Fenumus' Rune of Spinning","Rune",50,"1",[["Gloves","8% increased Cast Speed"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial18","Countess Seske's Rune of Archery","Rune",50,"1",[["Bow","Bow Attacks fire an additional Arrow"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial19","Thane Girt's Rune of Wildness","Rune",50,"1",[["Wand or Staff","25% chance for Spell Skills to fire 2 additional Projectiles"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial2","Greater Rune of Tithing","Rune",0,"",[["Armour","1 to 100 Lightning Thorns damage"],["Martial Weapon","Meta Skills gain 10% increased Energy"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial20","Fenumus' Rune of Draining","Rune",50,"1",[["Gloves","20% increased Withered Magnitude"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial21","Thane Myrk's Rune of Summer","Rune",50,"1",[["Martial Weapon","Adds 23 to 34 Fire Damage to Attacks against Ignited Enemies"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial22","Lady Hestra's Rune of Winter","Rune",50,"1",[["Martial Weapon","Adds 19 to 28 Cold Damage against Chilled Enemies"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial23","Thane Leld's Rune of Spring","Rune",50,"1",[["Martial Weapon","Adds 1 to 60 Lightning Damage against Shocked Enemies"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial24","The Greatwolf's Rune of Claws","Rune",50,"1",[["Gloves","Adds 5 to 12 Physical Damage to Attacks"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial25","The Greatwolf's Rune of Willpower","Rune",50,"1",[["Body Armour","15% of Damage is taken from Mana before Life"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial3","Greater Rune of Alacrity","Rune",0,"",[["Armour","Debuffs on you expire 8% faster"],["Martial Weapon","8% increased Skill Speed"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial4","Greater Rune of Nobility","Rune",0,"",[["Armour","10% reduced effect of Shock on you"],["Martial Weapon","Attacks with this Weapon have 10% chance to inflict Exposure"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial5","Hedgewitch Assandra's Rune of Wisdom","Rune",50,"1",[["Wand or Staff","+1 to Level of all Spell Skills"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial6","Saqawal's Rune of the Sky","Rune",50,"1",[["Martial Weapon","Gain 5% of Damage as Extra Damage of all Elements"],["Wand or Staff","Gain 7% of Damage as Extra Damage of all Elements"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial7","Fenumus' Rune of Agony","Rune",50,"1",[["Martial Weapon","Gain 13% of Damage as Extra Chaos Damage"],["Wand or Staff","Gain 13% of Damage as Extra Chaos Damage"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial8","Farrul's Rune of Grace","Rune",50,"1",[["Boots","8% increased Deflection Rating while moving"]]],
+  ["Metadata/Items/SoulCores/RuneSpecial9","Farrul's Rune of the Chase","Rune",50,"1",[["Boots","5% increased Movement Speed"]]],
+  ["Metadata/Items/SoulCores/RuneStrength","Robust Rune","Rune",15,"",[["All","+9 to Strength"]]],
+  ["Metadata/Items/SoulCores/RuneStrengthGreater","Greater Robust Rune","Rune",30,"",[["All","+12 to Strength"]]],
+  ["Metadata/Items/SoulCores/RuneStrengthLesser","Lesser Robust Rune","Rune",0,"",[["All","+6 to Strength"]]],
+  ["Metadata/Items/SoulCores/RuneStrengthPerfect","Perfect Robust Rune","Rune",50,"",[["All","+15 to Strength"]]],
+  ["Metadata/Items/SoulCores/RuneStun","Stone Rune","Rune",15,"",[["Armour","+80 to Stun and Ailment Threshold"],["Martial Weapon","Causes 30% increased Stun Buildup"],["Wand or Staff","Add 12% of maximum Energy Shield to your Stun Threshold"]]],
+  ["Metadata/Items/SoulCores/RuneStunGreater","Greater Stone Rune","Rune",30,"",[["Armour","+110 to Stun and Ailment Threshold"],["Martial Weapon","Causes 40% increased Stun Buildup"],["Wand or Staff","Add 14% of maximum Energy Shield to your Stun Threshold"]]],
+  ["Metadata/Items/SoulCores/RuneStunLesser","Lesser Stone Rune","Rune",0,"",[["Armour","+50 to Stun and Ailment Threshold"],["Martial Weapon","Causes 20% increased Stun Buildup"],["Wand or Staff","Add 10% of maximum Energy Shield to your Stun Threshold"]]],
+  ["Metadata/Items/SoulCores/RuneStunPerfect","Perfect Stone Rune","Rune",50,"",[["Armour","+140 to Stun and Ailment Threshold"],["Martial Weapon","Causes 50% increased Stun Buildup"],["Wand or Staff","Add 16% of maximum Energy Shield to your Stun Threshold"]]],
+  ["Metadata/Items/SoulCores/RuneUpgrade","Masterwork Rune","Rune",0,"",[["All","Upgrades a socketed Rune"]]],
+  ["Metadata/Items/SoulCores/RuneWard1Greater","Greater Ward Rune","Rune",30,"",[["Armour","+25 to maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWard1Lesser","Lesser Ward Rune","Rune",0,"",[["Armour","+15 to maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWard1Normal","Ward Rune","Rune",15,"",[["Armour","+20 to maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWard1Perfect","Perfect Ward Rune","Rune",50,"",[["Armour","+30 to maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWard2Greater","Greater Charging Rune","Rune",30,"",[["Armour","16% increased Runic Ward Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneWard2Lesser","Lesser Charging Rune","Rune",0,"",[["Armour","8% increased Runic Ward Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneWard2Normal","Charging Rune","Rune",15,"",[["Armour","12% increased Runic Ward Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneWard2Perfect","Perfect Charging Rune","Rune",50,"",[["Armour","20% increased Runic Ward Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial1","Warding Rune of Reinforcement","Rune",15,"",[["Armour","20% increased Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial10","Warding Rune of Stability","Rune",30,"",[["Shield","+4 to Stun Threshold per 10 maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial13","Warding Rune of Glancing","Rune",30,"",[["Body Armour","+3 to Deflection Rating per 10 maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial14","Warding Rune of Heart","Rune",30,"1",[["Body Armour","Gain 5% of maximum Life as Extra maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial15","Warding Rune of Nourishment","Rune",15,"1",[["Armour","15% Life Recovery from Flasks also applies to Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial16","Warding Rune of Annihilation","Rune",30,"1",[["Martial Weapon","Attacks spend 5% of your maximum Runic Ward if possible to gain that much added Physical damage"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial18","Warding Rune of Armature","Rune",45,"1",[["Martial Weapon","Gain maximum Runic Ward equal to 15% of this Weapon's maximum damage"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial19","Warding Rune of Obsession","Rune",45,"1",[["Wand","All damage taken bypasses Runic Ward | Runic Ward Regeneration Rate is doubled"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial2","Warding Rune of Protection","Rune",15,"1",[["Armour","Every 4 seconds, gain Guard equal to 20% of maximum Runic Ward for 2 seconds"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial20","Warding Rune of Equinox","Rune",45,"1",[["Caster Weapon","Mana Recovery from Regeneration is also applied to Runic Ward | 60% less Mana Regeneration Rate"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial21","Warding Rune of Salvaging","Rune",30,"1",[["Sceptre","Recover 3% of maximum Runic Ward when one of your Reviving Minions is Killed"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial23","Warding Rune of Bodyguards","Rune",45,"1",[["Sceptre","Minions in your Presence have Onslaught while you are on Low Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial24","Warding Rune of Hollowing","Rune",45,"1",[["Caster Weapon","15% less maximum Life | Gain 15% of maximum Life as Extra maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial3","Warding Rune of Disintegration","Rune",15,"",[["Martial Weapon","Attacks Break Armour equal to 15% of maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial4","Warding Rune of Desperation","Rune",15,"",[["Wand or Staff","Spell damage Penetrates 25% of enemy Elemental Resistances while on Low Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial8","Warding Rune of Symbiosis","Rune",30,"1",[["Boots","1% increased Energy Shield Recharge Rate per 30 maximum Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWardSpecial9","Warding Rune of Courage","Rune",15,"",[["Helmet","25% increased Armour and Evasion Rating while on Low Runic Ward"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingAdditionalCraftedMod","Astrid's Creativity","Rune",0,"1",[["All","Can have 1 additional Crafted Modifier"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingAdditionalSuffix","Serle's Triumph","Rune",0,"1",[["All","+1 Suffix Modifier allowed"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingBerserkerInfluence","Vorana's Carnage","Rune",0,"1",[["Helmet","Can roll Berserking modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingCreateJewelSocket","Cadigan's Epiphany","Rune",0,"1",[["Gloves","Destroys all Augment Sockets on the item to create a Jewel Socket"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingDecayInfluence","Katla's Gloom","Rune",0,"1",[["Gloves","Can roll Decay modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingDestructionInfluence","Thrud's Might","Rune",0,"1",[["Martial Or Caster Weapon","Can roll Destruction modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingMarksmanInfluence","Kolr's Hunt","Rune",0,"1",[["Gloves","Can roll Marksman modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingOlrothsLegacy","Aldur's Legacy","Rune",0,"",[["All","When socketed into a Unique Kalguuran or Ezomyte item, destroys the item to create a Rune imbued with that item's power"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingSoulInfluence","Medved's Tending","Rune",0,"1",[["Body Armour","Can roll Soul modifiers"]]],
+  ["Metadata/Items/SoulCores/RuneWarpingTimeInfluence","Uhtred's Sidereus","Rune",0,"1",[["Boots","Can roll Chronomancy modifiers"]]],
+  ["Metadata/Items/SoulCores/SoulCoreBleed","Soul Core of Opiloti","SoulCore",0,"1",[["Helmet","25% increased Pin Duration"],["Martial Weapon","40% increased Magnitude of Bleeding you inflict"]]],
+  ["Metadata/Items/SoulCores/SoulCoreChaos","Soul Core of Tacati","SoulCore",0,"",[["Armour","+13% to Chaos Resistance"],["Martial Weapon","25% increased Magnitude of Poison you inflict"]]],
+  ["Metadata/Items/SoulCores/SoulCoreCrit","Soul Core of Ticaba","SoulCore",0,"1",[["Body Armour","Hits against you have 50% reduced Critical Damage Bonus"],["Martial Weapon","+5% to Critical Damage Bonus"],["Shield","Hits against you have 50% reduced Critical Damage Bonus"]]],
+  ["Metadata/Items/SoulCores/SoulCoreDexterity","Soul Core of Cholotl","SoulCore",0,"",[["Armour","Convert 40% of Requirements to Dexterity"],["Martial Weapon","Convert 40% of Requirements to Dexterity"]]],
+  ["Metadata/Items/SoulCores/SoulCoreElemental","Soul Core of Topotante","SoulCore",0,"1",[["Boots","25% reduced Effect of Non-Damaging Ailments on you"],["Martial Weapon","Attacks with this Weapon Penetrate 25% Elemental Resistances"]]],
+  ["Metadata/Items/SoulCores/SoulCoreEnlighten","Soul Core of Citaqualotl","SoulCore",0,"",[["Armour","+6% to all Elemental Resistances"],["Martial Weapon","40% increased Elemental Damage with Attacks"]]],
+  ["Metadata/Items/SoulCores/SoulCoreFreeze","Soul Core of Tzamoto","SoulCore",0,"1",[["Helmet","+2% to Maximum Cold Resistance"],["Martial Weapon","60% increased Freeze Buildup"]]],
+  ["Metadata/Items/SoulCores/SoulCoreIgnite","Soul Core of Puhuarte","SoulCore",0,"1",[["Gloves","+2% to Maximum Fire Resistance"],["Martial Weapon","40% increased Ignite Magnitude"]]],
+  ["Metadata/Items/SoulCores/SoulCoreIntelligence","Soul Core of Zantipi","SoulCore",0,"",[["Armour","Convert 40% of Requirements to Intelligence"],["Martial Weapon","Convert 40% of Requirements to Intelligence"]]],
+  ["Metadata/Items/SoulCores/SoulCoreLight","Soul Core of Azcapa","SoulCore",0,"",[["Gloves","10% increased Quantity of Gold Dropped by Slain Enemies"],["Martial Weapon","+15 to Spirit"]]],
+  ["Metadata/Items/SoulCores/SoulCoreMaxLife","Soul Core of Jiquani","SoulCore",0,"1",[["Body Armour","5% increased maximum Life"],["Martial Weapon","Recover 5% of maximum Life on Kill"]]],
+  ["Metadata/Items/SoulCores/SoulCoreMaxMana","Soul Core of Zalatl","SoulCore",0,"1",[["Helmet","5% increased maximum Mana"],["Martial Weapon","Recover 4% of maximum Mana on Kill"]]],
+  ["Metadata/Items/SoulCores/SoulCoreShock","Soul Core of Xopec","SoulCore",0,"1",[["Boots","+2% to Maximum Lightning Resistance"],["Martial Weapon","25% increased Magnitude of Shock you inflict"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial1","Hayoxi's Soul Core of Heatproofing","SoulCore",50,"1",[["Helmet","+40% of Armour also applies to Cold Damage"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial10","Xopec's Soul Core of Power","SoulCore",50,"1",[["Martial Weapon","50% chance when you gain a Power Charge to gain an additional Power Charge"],["Wand or Staff","50% chance when you gain a Power Charge to gain an additional Power Charge"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial11","Estazunti's Soul Core of Convalescence","SoulCore",50,"1",[["Boots","15% increased speed of Recoup Effects"],["Helmet","10% of Damage taken Recouped as Life"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial12","Tacati's Soul Core of Affliction","SoulCore",50,"1",[["Helmet","Enemies you Curse have -5% to Chaos Resistance"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial13","Cholotl's Soul Core of War","SoulCore",50,"1",[["Bow","Projectiles have 20% chance to Chain an additional time from terrain"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial14","Citaqualotl's Soul Core of Foulness","SoulCore",50,"1",[["Martial Weapon","Adds 19 to 29 Chaos damage"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial15","Xipocado's Soul Core of Dominion","SoulCore",50,"1",[["Sceptre","Minions deal 40% increased Damage with Command Skills"],["Wand or Staff","Minions deal 40% increased Damage with Command Skills"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial16","Jiquani's Soul Core of Automation","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Totem Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial17","Jiquani's Soul Core of Malediction","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Curse Skills"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial18","Jiquani's Soul Core of Targeting","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Mark Skills"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial19","Jiquani's Soul Core of Rallying","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Warcry Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial2","Zalatl's Soul Core of Insulation","SoulCore",50,"1",[["Boots","+40% of Armour also applies to Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial20","Jiquani's Soul Core of Radiance","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Herald Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial21","Jiquani's Soul Core of Severing","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Strike Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial22","Jiquani's Soul Core of Rippling","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Nova Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial23","Jiquani's Soul Core of Quaking","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Slam Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial24","Jiquani's Soul Core of Munitions","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Grenade Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial25","Jiquani's Soul Core of Snares","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Hazard Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial26","Jiquani's Soul Core of Abundance","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Plant Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial27","Jiquani's Soul Core of Squalls","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Wind Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial28","Jiquani's Soul Core of Thundering","SoulCore",50,"1",[["Martial Or Caster Weapon","+1 to Level of all Storm Skill Gems"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial29","Atziri's Soul Core of Devotion","SoulCore",50,"1",[["Helmet","Corrupting will always result in change | 1% increased Spirit for each Corrupted Item Equipped"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial3","Topotante's Soul Core of Dampening","SoulCore",50,"1",[["Gloves","+40% of Armour also applies to Fire Damage"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial30","Atziri's Soul Core of Vitality","SoulCore",50,"1",[["Body Armour","Corrupting will always result in change | 1% increased Maximum Life for each Corrupted Item Equipped"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial31","Atziri's Soul Core of Alacrity","SoulCore",50,"1",[["Gloves","Corrupting will always result in change | 1% increased Skill Speed for each Corrupted Item Equipped"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial32","Atziri's Soul Core of Inoculation","SoulCore",50,"1",[["Boots","Corrupting will always result in change | +2% to Chaos Resistance for each Corrupted Item Equipped"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial4","Atmohua's Soul Core of Retreat","SoulCore",50,"1",[["Body Armour","40% increased Energy Shield from Equipped Focus"],["Focus","30% increased Energy Shield from Equipped Body Armour"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial5","Quipolatl's Soul Core of Flow","SoulCore",50,"1",[["Helmet","8% increased Skill Effect Duration | 8% increased Cooldown Recovery Rate"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial6","Tzamoto's Soul Core of Ferocity","SoulCore",50,"1",[["Helmet","+4 to Maximum Rage"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial7","Uromoti's Soul Core of Attenuation","SoulCore",50,"1",[["Boots","20% increased Curse Duration | 20% increased Poison Duration"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial8","Opiloti's Soul Core of Assault","SoulCore",50,"1",[["Martial Weapon","50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge"],["Wand or Staff","50% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpecial9","Guatelitzi's Soul Core of Endurance","SoulCore",50,"1",[["Martial Weapon","50% chance when you gain an Endurance Charge to gain an additional Endurance Charge"],["Wand or Staff","50% chance when you gain an Endurance Charge to gain an additional Endurance Charge"]]],
+  ["Metadata/Items/SoulCores/SoulCoreSpeed","Soul Core of Quipolatl","SoulCore",0,"1",[["Boots","15% reduced Slowing Potency of Debuffs on You"],["Martial Weapon","5% increased Attack Speed"]]],
+  ["Metadata/Items/SoulCores/SoulCoreStrength","Soul Core of Atmohua","SoulCore",0,"",[["Armour","Convert 40% of Requirements to Strength"],["Martial Weapon","Convert 40% of Requirements to Strength"]]],
+  ["Metadata/Items/SoulCores/SoulCoreVision","Soul Core of Vizoma","SoulCore",0,"1",[["Martial Weapon","+150 to Accuracy Rating"],["Wand or Staff","20% increased Critical Hit Chance for Spells"]]],
+  ["Metadata/Items/SoulCores/TalismanBear","Bear Idol","Idol",0,"",[["Helmet","10% increased Area of Effect"],["Sceptre","Allies in your Presence deal 12 to 18 added Attack Physical Damage"]]],
+  ["Metadata/Items/SoulCores/TalismanBoar","Boar Idol","Idol",0,"",[["Gloves","Gain 1 Rage on Melee Hit"],["Sceptre","Allies in your Presence Regenerate 0.5% of your Maximum Life per second"]]],
+  ["Metadata/Items/SoulCores/TalismanCat","Cat Idol","Idol",0,"",[["Gloves","25% increased Accuracy Rating"],["Sceptre","Allies in your Presence have 14% increased Critical Hit Chance"]]],
+  ["Metadata/Items/SoulCores/TalismanFox","Fox Idol","Idol",0,"1",[["Body Armour","Other Idols socketed in this item gain the benefits of their Bonded modifiers"],["Sceptre","50% increased Presence Area of Effect"]]],
+  ["Metadata/Items/SoulCores/TalismanMonkey","Primate Idol","Idol",0,"",[["Helmet","Minions have 15% increased maximum Life"],["Sceptre","Allies in your Presence deal 40% increased Damage"]]],
+  ["Metadata/Items/SoulCores/TalismanOwl","Owl Idol","Idol",0,"",[["Focus","12% increased Cooldown Recovery Rate"],["Sceptre","Allies in your Presence have 10% increased Cast Speed"]]],
+  ["Metadata/Items/SoulCores/TalismanOx","Ox Idol","Idol",0,"",[["Sceptre","Allies in your Presence have +12% to all Elemental Resistances"],["Shield","15% increased Block chance"]]],
+  ["Metadata/Items/SoulCores/TalismanRabbit","Rabbit Idol","Idol",0,"1",[["Body Armour","12% increased Rarity of Items found"],["Sceptre","15% increased Spirit"]]],
+  ["Metadata/Items/SoulCores/TalismanSnake","Snake Idol","Idol",0,"",[["Gloves","8% increased Curse Magnitudes"],["Sceptre","Allies in your Presence have 10% increased Attack Speed"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial1","Idol of Sirrius","Idol",50,"1",[["Gloves","8% increased Attack Speed"],["Sceptre","Allies in your Presence have 8% increased Movement Speed"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial2","Idol of Thruldana","Idol",50,"1",[["Martial Weapon","Targets can be affected by +1 of your Poisons at the same time | Poisons you inflict deal Damage 10% slower"],["Sceptre","Allies in your Presence deal 13 to 27 added Attack Chaos Damage"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial3","Idol of Grold","Idol",50,"1",[["Boots","50% increased total Power counted by Warcries"],["Sceptre","15% increased Damage per each different Companion in your Presence"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial4","Idol of Eeshta","Idol",50,"1",[["Helmet","15% increased Cost Efficiency"],["Sceptre","15% increased Mana Recovery rate while your Companion is in your Presence"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial5","Idol of Egrin","Idol",50,"1",[["Helmet","Enemies you Curse take 6% increased Damage"],["Sceptre","20% increased Curse Duration"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial6","Idol of Maxarius","Idol",50,"1",[["Body Armour","+1 Charm Slot"],["Sceptre","Flasks gain 0.3 charges per Second"]]],
+  ["Metadata/Items/SoulCores/TalismanSpecial7","Idol of Ralakesh","Idol",50,"1",[["Helmet","8% increased Reservation Efficiency of Minion Skills"],["Sceptre","40% increased Armour, Evasion and Energy Shield while your Companion is in your Presence"]]],
+  ["Metadata/Items/SoulCores/TalismanStag","Stag Idol","Idol",0,"1",[["Helmet","Projectiles have 15% chance to Fork"],["Sceptre","Allies in your Presence deal 1 to 40 added Attack Lightning Damage"]]],
+  ["Metadata/Items/SoulCores/TalismanWolf","Wolf Idol","Idol",0,"",[["Gloves","15% increased Magnitude of Bleeding you inflict"],["Sceptre","Allies in your Presence have 20% increased Critical Damage Bonus"]]],
+  ["Metadata/Items/SoulCores/TecrodsGaze","Tecrod's Gaze","AbyssalEye",60,"1 Ancient Augment",[["Body Armour","Regenerate 1.5% of maximum Life per second"],["Boots","10% increased Movement Speed when on Low Life"],["Gloves","25% increased Life Cost Efficiency"]]],
+  ["Metadata/Items/SoulCores/ThesisOfBlood","Guatelitzi's Thesis","SoulCore",60,"1 Ancient Augment",[["Body Armour","10% of Physical Damage prevented Recouped as Life"],["Boots","Lose 5% of maximum Life per second while Sprinting | 25% increased Movement Speed while Sprinting"],["Helmet","Gain Armour equal to 35% of Life Lost from Hits in the past 8 seconds"]]],
+  ["Metadata/Items/SoulCores/ThesisOfExperiments","Quipolatl's Thesis","SoulCore",60,"1 Ancient Augment",[["Body Armour","+75% of Armour also applies to Chaos Damage while on full Energy Shield"],["Gloves","Your Energy Shield Recharge starts when your Minions are Revived by the timer"],["Helmet","A random Skill that requires Glory generates 50% of its maximum Glory when your Marks Activate"]]],
+  ["Metadata/Items/SoulCores/ThesisOfSacrifice","Citaqualotl's Thesis","SoulCore",60,"1 Ancient Augment",[["Body Armour","You Recoup 50% of Damage taken by your Offerings as Life"],["Boots","Sacrifice 10% of maximum Life to gain that much Guard when you Dodge Roll"],["Gloves","One of your Persistent Minions revives when an Offering expires"]]],
+  ["Metadata/Items/SoulCores/ThesisOfSouls","Jiquani's Thesis","SoulCore",60,"1 Ancient Augment",[["Boots","Increases and Reductions to Movement Speed also; apply to Energy Shield Recharge Rate"],["Gloves","Energy Shield Recharge starts after spending a total of; 2000 Mana, no more than once every 2 seconds"],["Helmet","+1 to maximum Mana per 3 Item Armour on Equipped Helmet"]]],
+  ["Metadata/Items/SoulCores/UlamansGaze","Ulaman's Gaze","AbyssalEye",60,"1 Ancient Augment",[["Body Armour","Prevent +3% of Damage from Deflected Hits"],["Gloves","Critical Hit chance is Lucky against Parried enemies"],["Helmet","+1 to Accuracy Rating per 1 Item Evasion Rating on Equipped Helmet"]]],
+]);
+
+let _ready = false;
+let _byMeta = null;
+let _byName = null;
+let _allList = null;
+
+function ensureAugmentsIndex() {
+  if (_ready) return;
+  _byMeta = Object.create(null);
+  _byName = Object.create(null);
+  _allList = [];
+  for (let i = 0; i < AUGMENT_ROWS.length; i++) {
+    const r = AUGMENT_ROWS[i];
+    const slots = [];
+    const rawSlots = r[5] || [];
+    for (let s = 0; s < rawSlots.length; s++) {
+      slots.push(Object.freeze({ slot: rawSlots[s][0], text: rawSlots[s][1] }));
+    }
+    const obj = Object.freeze({
+      metadata: r[0],
+      name: r[1],
+      typeId: r[2],
+      reqLevel: r[3],
+      limit: r[4],
+      slots: Object.freeze(slots),
+      searchHaystack: (r[1] + ' ' + r[2] + ' ' + slots.map((x) => x.slot + ' ' + x.text).join(' ')).toLowerCase(),
+    });
+    _byMeta[r[0].toLowerCase()] = obj;
+    const baseKey = r[0].split('/').pop().toLowerCase();
+    if (!_byMeta[baseKey]) _byMeta[baseKey] = obj;
+    _byName[r[1].toLowerCase()] = obj;
+    _allList.push(obj);
+  }
+  _ready = true;
+}
+
+export function lookupAugment(keyOrItem) {
+  if (!keyOrItem) return null;
+  ensureAugmentsIndex();
+  if (typeof keyOrItem === 'string') {
+    const k = keyOrItem.trim().toLowerCase();
+    if (!k) return null;
+    return _byMeta[k] || _byName[k] || _byMeta[k.split('/').pop()] || null;
+  }
+  const meta = String(keyOrItem.metadata || keyOrItem.itemPath || keyOrItem.path || '')
+    .trim()
+    .toLowerCase();
+  if (meta) {
+    const hit = _byMeta[meta] || _byMeta[meta.split('/').pop()];
+    if (hit) return hit;
+  }
+  const nm = String(keyOrItem.baseName || keyOrItem.baseType || keyOrItem.name || keyOrItem.renderName || '')
+    .trim()
+    .toLowerCase();
+  if (nm && _byName[nm]) return _byName[nm];
+  return null;
+}
+
+export function searchAugments(query = '', typeFilter = 'All', limit = 60) {
+  ensureAugmentsIndex();
+  const q = String(query || '')
+    .trim()
+    .toLowerCase();
+  const tf = String(typeFilter || 'All');
+  const maxN = Math.max(1, Number(limit) || 60);
+  const out = [];
+  for (let i = 0; i < _allList.length; i++) {
+    const a = _allList[i];
+    if (tf && tf !== 'All' && a.typeId !== tf) continue;
+    if (q && a.searchHaystack.indexOf(q) === -1) continue;
+    out.push(a);
+    if (out.length >= maxN) break;
+  }
+  return out;
+}
+
+export function getAllAugments() {
+  ensureAugmentsIndex();
+  return _allList;
+}
+
+export default {
+  AUGMENT_CATALOG_COUNT,
+  lookupAugment,
+  searchAugments,
+  getAllAugments,
+};

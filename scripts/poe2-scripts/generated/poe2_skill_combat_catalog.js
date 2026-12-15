@@ -1,0 +1,573 @@
+
+const _UNROLLABLE_PACK = [
+  "gaarenabeastbosspunchleft|gaarenabeastbosspunchright|gacaptainrothslamanchorimpact",
+  "gacrowbellleapslamimpact|gacrowbellleapslamimpactenraged|gafirebeastbasicslamspammable",
+  "gafirebeastmultislamfinalslam|gafirebeastmultislamflamewave|gakulemakbossteleportslam",
+  "gakulemakbossteleportslamtriggered|gamudburrowerheadslam|gamutantbirdbirdstorm|gamutantbirdvomitsplat",
+  "garitualwendigobossheadslam|gasandhandslam|gasandhandslambelow|gasandhandslambelowrunemarked",
+  "gasandhandslamrunemarked|gasharkbossburrowedbite|gasharkbosssandnadoburstup",
+  "gatwilightorderguardbossaxeshockwave1|gatwilightorderguardbossaxeshockwave2",
+  "gatwilightorderguardbossaxeshockwave3|gatwilightorderguardbosscomboaftershock|geometry_attack",
+  "geometry_spell|gsbloodpriesttransformbreathe|maastwilightguardbosscomboholy|melee",
+  "monster_projectile_spell|mpsgeneticsscientistmaleorbnovaimpact|mpsritualwendigobossvacuumblob",
+];
+const _NO_CANCEL_PACK = [
+  "ancestral_cry|ancestralcryplayer|arctic_howl|burstshotarmourpiercingboltmonster",
+  "burstshotincendiaryboltmonster|explosive_shot|explosiveshotplayer|explosiveshotrogueexilemercenary1",
+  "fangs_of_frost|fangsoffrostplayer|fortifying_cry|fortifyingcryplayer|fragmentation_rounds",
+  "fragmentationroundsplayer|fragmentationroundsrogueexilemercenary1|frost_bomb|frostbombexilemonk2",
+  "frostbombplayer|glacial_bolt|glacialboltplayer|high_velocity_rounds|highvelocityroundsplayer",
+  "his_winnowing_flame|hiswinnowingflameplayer|incendiary_shot|incendiaryshotplayer|infernal_cry",
+  "infernal_cry_squire|infernalcryplayer|intimidate|intimidateplayer|intimidaterogueexile",
+  "meleecrossbowplayer|meleecrossbowrogueexile|permafrost_bolts|permafrostboltsplayer|player_melee_crossbow",
+  "primal_avatar_quadrilla_slam|primalavatarquadrillaslamplayer|reap|reapplayer|seismic_cry",
+  "seismiccryplayer|seismiccryrogueexilewarrior2|shockburst_shards|shockburstshardsplayer",
+  "siege_of_time_freeze|siegeoftimeplayertimefreeze|slicing_winds|slicingwindsplayer|spinning_inferno",
+  "spinninginfernoplayer|time_freeze|timefreezeplayer|warcrysquire|whirling_assault",
+  "whirlingassaultexilemonk1|whirlingassaultplayer|whispers_of_the_damned|whispersofthedamnedplayer",
+  "windswordrogueexile|wolfarctichowlplayer",
+];
+const _MOVE_WHILE_PACK = [
+  "abyssal_living_bomb|abyssal_pact|abyssallivingbomb|abyssalpactplayer|acidic_concoction",
+  "acidicconcoctionplayer|ancestral_cry|ancestralcryplayer|anchor_drop|anchordropplayer|animus_exchange",
+  "animusexchangeplayer|apocalypse|apocalypseplayer|arc|archnemesisconsecrate|archnemesiselementalweakness",
+  "archnemesisenfeeble|archnemesistemporalchains|archnemesisvulnerability|archon_of_chayula",
+  "archonofchayulaplayer|arcplayer|arcskeletonmageminion|arctic_cyclone|arctic_howl|arcticcycloneplayer",
+  "armour_piercing_rounds|armour_piercing_rounds_ammo|armourpiercingboltsammoplayer",
+  "armourpiercingboltsplayer|arohongui_blood_moon|arohonguibloodmoonplayer|artillery_ballista",
+  "artilleryballistaplayer|artilleryballistarogueexilemercenary2|ascendancyconductiverunesplayer",
+  "ascendancyfragmentsofthepastplayer|assassins_mark|assassinsmarkplayer|attributeessencecrystalstorm",
+  "axe_whirling_slash|axewhirlingslashplayer|azmerifabricationdespair|azmerifabricationenfeeble",
+  "azmerifabricationtemporalchains|balbalareverseknifefirestorm|ball_lightning|balllightningplayer",
+  "balllightningrogueexilesorceress2|barrageplayer|barragerogueexileranger1",
+  "betrayalmassskeletonrainofarrows|bitter_dead|bitterdeadplayer|bitterguychildfirestormleft",
+  "bitterguychildfirestormright|black_powder_blitz|blackpowderblitzplayer|blade_conduit|blade_vortex",
+  "bladeconduitplayer|bladeconduitrogueexile|bladevortexplayer|blazing_vortex",
+  "blazingclusterrogueexilesorceress1|blazingvortexplayer|bleeding_concoction|bleedingconcoctionplayer",
+  "blight|blightnpcfirestorm|blink|blinkplayer|blinksandplayer|blood_sacrifice|bloodhounds_mark",
+  "bloodhoundsmarkplayer|bloodmagebloodtendrils|bloodrage_onuse|bloodrageplayer|bloodragerogueexile",
+  "bloodsacrificeplayer|bloodstalker|bloodstalker_projectile|bloodstalkerplayer",
+  "bloodstalkerprojectileplayer|bone_blast|bone_cage|bone_offering|boneblastplayer",
+  "boneblastrogueexilewitch1|bonecageplayer|bonecagerogueexileranger1|boneofferingplayer|bonestorm",
+  "bonestormplayer|bonestormrogueexilewitch1|brinerotconduitplayer|brute_warcry|bunkerbuster",
+  "bunkerbusterplayer|buriedbladerogueexileduelist1|burstshotarmourpiercingboltmonster",
+  "burstshotincendiaryboltmonster|candlemakers_incinerate_player|candlemakersincinerateplayer|chaosbolt",
+  "chaosgodowlbossballlightning|chayulas_grasp|chayulasgraspplayer|cluster_grenade|cluster_trap_throw",
+  "clustergrenadeplayer|clustertrapthrowplayer|cobra_lash|cobralashplayer|coiling_bolts|coilingboltsplayer",
+  "command_minion|command_minion_channelled|commandcompanionplayer|commandcorpsebeetleexplodeplayer",
+  "commanddeathfromaboveplayer|commandfiredjinnfirerunesplayer|commandfiredjinnlivingbombplayer",
+  "commandfiredjinnmassfusillade|commandfiredjinnmeteorplayer|commandinfernalhoundplayer",
+  "commandmadflightplayer|commandmistravenplayer|commandpackleaderplayer",
+  "commandsanddjinnexplosiveteleportplayer|commandsanddjinnhandslamplayer|commandsanddjinnknifethrowplayer",
+  "commandskeletalarsonistplayer|commandskeletalbrutesplayer|commandskeletalfrostmageplayer",
+  "commandskeletalreaversplayer|commandskeletalsniperplayer|commandskeletalstormmageplayer",
+  "commandsquireleapslamplayer|commandsquireshieldwallplayer|commandsquirewarcryplayer",
+  "commandunloadammoplayer|commandwaterdjinnbubbleplayer|commandwaterdjinnesrechargeplayer",
+  "commandwaterdjinngroundburstplayer|commandwaterdjinnoasisplayer|concussive_trap_throw",
+  "concussivetrapthrowplayer|conductive_runes|conductiverunesplayer|conductivity|conductivityplayer",
+  "conduit_of_the_brinerot|consecrate|contagion|contagionplayer|contingency_plan|contingencyplanplayer",
+  "convalescence_active|convalescenceactiveplayer|convalescenceactiverogueexilewitch1|corpse_cloud",
+  "corpse_cloud_triggered|corpsecloudplayer|corpsewadecorpsecloudplayer|covenant_of_beidat",
+  "covenant_of_ghorr|covenant_of_ktash|covenantofbeidatplayer|covenantofghorrplayer|covenantofktashplayer",
+  "crossbowrequiemammoplayer|crossbowrequiemplayer|crushing_earth|crushingearthplayer",
+  "curseofrepulsionplayer|cyclone|cycloneplayer|cyclonerogueexile|dark_effigy|dark_pact|dark_tempest",
+  "darkeffigyplayer|darkeffigyrogueexilewitch2|darkpactplayer|darktempestplayer|death_blast",
+  "deathblastplayer|defiance_banner|defiancebannerplayer|deliriumondeathfirestorm|despair|despairplayer",
+  "despairrogueexilewitch2|detonate|detonate_dead|detonate_living|detonatedeadplayer|detonatelivingplayer",
+  "detonateplayer|dominate|dominateplayer|dread_banner|dreadbannerplayer|duplicity|duplicityplayer",
+  "eaabreachbosshandslampuppeteer|earthrend|earthrendplayer|earthrendrogueexile",
+  "easdoryanihumanbosscrystaltraps|easdoryanihumanbossmultilightningzap|easdoryanihumanbossuberflameblast",
+  "easflammabilityrogueexilesorceress1|echoing_strikes|echoingstrikesplayer|echoingstrikesrogueexile",
+  "eclipse|eclipseplayer|edsdoryanihumanbossflameblast|edsdoryanihumanbossflameblastself",
+  "edsdoryanihumanbossflameblasttriggered|edsdoryanihumanbossflameblasttriggeredself|effect_driven_spell",
+  "electrocuting_arrow|electrocutingarrowplayer|electrocutingarrowrogueexileranger2",
+  "electrocution_trap_throw|electrocutiontrapthrowplayer|elemental_weakness|elementalweaknessplayer",
+  "ember_fusillade|emberfusilladeplayer|empower_barrage|empty_action_attack|empty_action_spell",
+  "enervating_nova|enervatingnovaplayer|enfeeble|enfeebleplayer|enfeeblerogueexilewarrior2",
+  "enfeeblerogueexilewitch2|entangle|entangleplayer|essence_drain|essencedrainplayer",
+  "essencedrainrogueexilewitch2|ethereal_knives|etherealknivesplayer|executionerchannelledslam",
+  "explosive_concoction|explosive_grenade|explosive_shot|explosive_shot_ammo|explosive_spear",
+  "explosiveconcoctionplayer|explosivegrenadeplayer|explosivegrenaderogueexilemercenary1",
+  "explosiveshotammoplayer|explosiveshotammorogueexilemercenary1|explosiveshotplayer",
+  "explosiveshotrogueexilemercenary1|explosivespearplayer|explosivespearrogueexilehuntress2|exsanguinate",
+  "exsanguinateplayer|eye_of_winter_new|eyeofwinterplayer|feast_of_flesh|feastoffleshplayer",
+  "fire_mortar_monster|fire_trap_throw|fireball|fireballincursionchaos|fireballincusionfire",
+  "fireballincusionlightning|fireballplayer|firebolt|fireboltplayer|fireboltrogueexilesorceress2|firestorm",
+  "firestorm_monster|firestormplayer|firestormrogueexilesorceress1|firetrapthrowplayer|flame_effigy",
+  "flame_wall|flameblast|flameblastplayer|flameblastrogueexilesorceress2|flameeffigyplayer|flamewallplayer",
+  "flammability|flammabilityplayer|flammabilityrogueexilesorceress1|flash_grenade|flashgrenadeplayer",
+  "flashgrenaderogueexilemercenary1|forge_hammer|forge_of_the_redblade|forgehammerplayer|fortifying_cry",
+  "fortifyingcryplayer|fragmentation_rounds|fragmentation_rounds_ammo|fragmentationroundsammoplayer",
+  "fragmentationroundsammorogueexilemercenary1|fragmentationroundsplayer",
+  "fragmentationroundsrogueexilemercenary1|fragments_of_the_past|fragmentsofthepastplayer|freezing_mark",
+  "freezing_salvo|freezing_shards|freezing_trap_throw|freezing_word|freezingmarkplayer|freezingsalvoplayer",
+  "freezingsalvorogueexileranger1|freezingshardsplayer|freezingshardsrogueexile|freezingtrapthrowplayer",
+  "freezingwordplayer|frost_bolt|frost_bomb|frost_darts|frost_wall_new|frostboltplayer",
+  "frostboltrogueexilesorceress2|frostbombexilemonk2|frostbombplayer|frostdartsplayer|frostflame_nova",
+  "frostflamenovaplayer|frostwallplayer|frostwallrogueexilemercenary2|fulminating_concoction",
+  "fulminatingconcoctionplayer|fungal_terrain|fungalterrainplayer|galestrikeexilemonk1|galestrikeplayer",
+  "galvanic_field|galvanic_rounds|galvanic_rounds_ammo|galvanicfieldbuffplayer|galvanicroundsammoplayer",
+  "galvanicroundsplayer|gas_arrow|gasarrowplayer|gasarrowrogueexileranger2|generic_minion_command",
+  "genericminioncommandplayer|geometry_spell|geometry_trigger|geyser|geyserplayer|glacial_bolt",
+  "glacial_bolt_ammo|glacial_cascade_attack|glacial_lance|glacialboltammoplayer|glacialboltplayer",
+  "glacialcascadeexilemonk1|glacialcascadeplayer|glaciallanceplayer|grave_command|gravecommandplayer",
+  "graven_stakes|graven_stakes_ammo|gravenstakesammoplayer|gravenstakesplayer|grim_pillars",
+  "grim_remnant_resummon|grimfeastresummonplayer|grimpillarsplayer|gsdoryanihumanbossbasiclightningzap",
+  "gsdoryanihumanbossflamethrower|gtcyclopsspidermortarouter|guillotine_drop|guillotinedropplayer",
+  "hailstorm_rounds|hailstorm_rounds_ammo|hailstormroundsammoplayer|hailstormroundsammorogueexile",
+  "hailstormroundsammorogueexilemercenary2|hailstormroundsplayer|hailstormroundsrogueexile",
+  "hailstormroundsrogueexilemercenary2|hammer_of_ngamahu|hammer_of_the_gods|hammerofngamahu",
+  "hammerofthegodsplayer|hammerofthegodsrogueexilewarrior1|harvestsquidballlightning",
+  "hellscapefleshfodderarc|herald_of_chayula|herald_of_chayula_active|heraldofchayulaactiveplayer",
+  "heraldofchayulaplayer|hexblast|hexblastplayer|high_velocity_rounds|high_velocity_rounds_ammo",
+  "highvelocityroundsammoplayer|highvelocityroundsplayer|hollow_form|hollow_shell|hollowshellplayer",
+  "hypothermia|hypothermiaplayer|ice_nova|ice_shards|ice_shards_ammo|ice_shot|ice_tipped_arrows",
+  "icenovaplayer|icenovarogueexileranger1|icenovarogueexilesorceress2|iceshardsammoplayer|iceshardsplayer",
+  "iceshotplayer|icestorm|icestormplayer|icetippedarrowsplayer|imbued_attacks|imbuedattacksplayer",
+  "incendiary_shot|incendiary_shot_ammo|incendiaryshotammoplayer|incendiaryshotplayer|incinerate_player",
+  "incinerateplayer|incineraterogueexilesorceress1|incursiondoctorbloodlightning|inevitable_agony",
+  "inevitableagonyplayer|infernal_cry|infernal_cry_squire|infernalcryplayer|internecine_draw_cycle",
+  "internecine_draw_reservation|internecinedrawcycleplayer|internecinedrawreservationplayer|intimidate",
+  "intimidateplayer|intimidaterogueexile|ironwardnovaplayer|kinetic_overload|kineticoverloadplayer",
+  "leech_bearer_active|leechbeareractiveplayer|lightning_arrow|lightning_bolt|lightning_rod|lightning_spear",
+  "lightning_tendrils|lightning_warp|lightningarrowplayer|lightningboltplayer",
+  "lightningboltrogueexilesorceress2|lightningrodplayer|lightningspearplayer|lightningtendrilsplayer",
+  "lightningwarpplayer|lightningwarprogueexilesorceress2|living_bomb_player|livingbombplayer",
+  "lwancestralthunderbird|maligaros_perfection|maligarosperfectionplayer|mana_drain|mana_tempest",
+  "manadrainplayer|manatempestplayer|manifest_rune|mantra_of_destruction|mantraofdestructionplayer",
+  "mapmodelementalweakness|mapmodenfeeble|mapmodtemporalchains|marakethundeadpriestrollingmagma|meditate",
+  "meditateplayer|meleebowplayer|meleebowrogueexile|meleecrossbowplayer|meleecrossbowrogueexile",
+  "meleegrenadelauncherplayer|metahollowformplayer|metamortarcannonplayer|mmsvaalguardgrenade",
+  "mmsvaalguardoiltrap|molten_forge|molten_forge_fall|moltenforgeanvilplayer|moltenforgefallplayer",
+  "moment_of_vulnerability|momentofvulnerabilityplayer|monster_projectile_spell|mortar_cannon",
+  "mpsarchitectbossicespear|mpsdoryanihumanbosscrystaltossleft|mpsdoryanihumanbosscrystaltossright",
+  "mpsdoryanihumanbossfireballprimary|mpsnotdoryanifireballprimary|mpsvaalsunapparitionbasicproj",
+  "mpsvaalsunapparitionbasicprojcold|mpwbabybowling|mutewindtempestplayer|nightfall_soaring_midnight",
+  "nightfallsoaringmidnightplayer|nightmare|nightmareplayer|null_trap_throw|nulltrapthrowplayer|oil_grenade",
+  "oilgrenadeplayer|oilgrenaderogueexilemercenary1|orb_of_storms|orbofstormsplayer|pain_offering",
+  "painofferingplayer|painofferingrogueexilewitch1|parry|parry_dagger|parry_quarterstaff|parry_sword",
+  "parry_sword_twohand|parrydaggerplayer|parryplayer|parryquarterstaffplayer|parryswordplayer",
+  "parryswordtwohandplayer|perfect_strike|perfectstrikeplayer|permafrost_bolts|permafrost_bolts_ammo",
+  "permafrostboltsammoplayer|permafrostboltsplayer|pestilent_volley|pestilentvolleyplayer|phantasmal_arrow",
+  "phantasmalarrowplayer|plague_bearer_nova|plaguebearernovaplayer|plasma_blast|plasma_blast_ammo",
+  "plasmablastammoplayer|plasmablastammorogueexilemercenary2|plasmablastplayer",
+  "plasmablastrogueexilemercenary2|player_melee_bow|player_melee_crossbow|player_melee_grenade_launcher",
+  "player_ranged_spear|playtest_spell|playtestspell|poison_burst_arrow|poison_trap_throw",
+  "poisonburstarrowplayer|poisonburstarrowrogueexileranger2|poisontrapthrowplayer|power_siphon",
+  "powersiphonplayer|primal_avatar|primalavatarplayer|profane_ritual|profaneritualplayer",
+  "profaneritualrogueexilewitch2|projectile_arc|rain_of_arrows|rain_of_arrows_new|rain_of_blades",
+  "rain_of_steel|rainofarrowsplayer|rainofarrowsrogueexileranger2|rainofbladesplayer|rainofsteelplayer",
+  "rainofsteelrogueexile|raise_husk|raise_zombie|raisehuskplayer|raisezombieplayer|rapid_shot",
+  "rapid_shot_ammo|rapidshotammoplayer|rapidshotammorogueexilemercenary1|rapidshotincendiaryboltmonster",
+  "rapidshotplayer|rapidshotrogueexilemercenary1|readiedstanceplayer|ready_stance|reap|reapplayer",
+  "redbladeforgeplayer|redirection|redirectionplayer|refutation|refutationplayer|reliquarymonsterfireball",
+  "repulsion|requiem|requiem_ammo|resonating_shield|resonatingshieldplayer",
+  "resonatingshieldrogueexilewarrior2|risenarbalestrainofarrows|ritual_sacrifice|ritualsacrificeplayer",
+  "rolling_magma|rollingmagmaplayer|runic_reprieve|runicreprieveplayer|sacredgroundplayer|sand_blink",
+  "sandblast|sandblastplayer|savage_fury_active|savagefuryactiveplayer|scattering_calamity",
+  "scatteringcalamityplayer|seething_metal|seethingmetalreservationplayer",
+  "seethingmetalreservationrogueexile|seismic_cry|seismiccryplayer|seismiccryrogueexilewarrior2",
+  "self_sacrifice|selfsacrificeplayer|serpent_bearer_nova|serpentbearernovaplayer|serpentclancurse",
+  "serpentclancurseboss|shadowstep|shadowstepplayer|shard_of_winter|shardofwinterplayer",
+  "shattering_concoction|shatteringconcoctionplayer|shatteringroarskeletalbruteminion|shield_block",
+  "shield_throw|shieldblockplayer|shieldblockrogueexilewarrior2|shieldthrowplayer|shock_and_awe",
+  "shock_grenade|shockandaweplayer|shockburst_shards|shockburst_shards_ammo|shockburstshardsammoplayer",
+  "shockburstshardsplayer|shockchain_arrow|shockchainarrowplayer|shockgrenadeplayer|shrapnel_trap_throw",
+  "shrapneltrapthrowplayer|shroud|shroudplayer|siege_ballista|siege_cascade|siege_cascade_ammo",
+  "siegeballistaplayer|siegecascadeammoplayer|siegecascadeammorogueexilemercenary2|siegecascadeplayer",
+  "siegecascaderogueexilemercenary2|sigil_of_life|sigil_of_power|sigilofpowerplayer|slicing_winds",
+  "slicingwindsplayer|snap|snapplayer|snipers_mark|snipersmarkplayer|sodoryanihumanbosssolarorb|solar_orb",
+  "solarorbplayer|solarorbrogueexilesorceress2|sonotdoryanihumanbosssolarorb|soul_offering",
+  "soulextractionplayer|soulforged_arrows|soulforgedarrowsreservationplayer|soulofferingplayer|soulrend",
+  "soulrendplayer|spark|sparkplayer|sparkrogueexilesorceress2|spawn_object|spearthrowplayer",
+  "staffconsecrateplayer|storm_lance|storm_wave|stormblast_bolts|stormblast_bolts_ammo",
+  "stormblastboltsammoplayer|stormblastboltsplayer|stormcaller_arrow|stormcallerarrowplayer",
+  "stormlanceplayer|stormlancerogueexilehuntress2|stormwaveplayer|sulphite_grenade|sulphitegrenadeplayer",
+  "summon_beast|summon_meta_totem_spell|summon_spirit_of_ngamahu|summonbeastrogueexilehuntress2",
+  "summonmetatotemspelltotemplayer|summonspiritofngamahuplayer|supercharged_slam|superchargedslamplayer",
+  "superchargedslamrogueexilewarrior1|talismandaemonraisezombie|tame_beast|tamebeastplayer",
+  "tempest_of_the_mutewind|temporal_chains|temporalchainsplayer|temporalchainsrogueexilemonk2",
+  "temporalchainsrogueexilewitch2|the_stars_answer|thestarsanswerplayer|thrashing_vines",
+  "thrashingvinesplayer|thunderstorm|thunderstormplayer|tornado|tornado_shot|tornadoplayer",
+  "tornadoshotplayer|tornadoshotrogueexileranger2|toxic_domain|toxic_grenade|toxic_growth|toxicdomainplayer",
+  "toxicgrenadeplayer|toxicgrowthplayer|toxicgrowthrogueexileranger2|triggered_hoarfrost",
+  "triggered_mountains_wake|triggeredhoarfrostplayer|triggeredmanifestruneplayer",
+  "triggeredmountainswakeplayer|triskelion_cascade|triskelioncascadeplayer|twister|twisterplayer",
+  "twisterrogueexilehuntress1|ultimatumrunelightningstorm|unearth|unearthplayer|unearthrogueexilewitch1",
+  "unique_breach_lightning_bolt|unique_dusk_vigil_triggered_blazing_cluster",
+  "unique_earthbound_triggered_spark|uniquebreachlightningboltplayer",
+  "uniqueduskvigiltriggeredblazingclusterplayer|uniqueearthboundtriggeredsparkplayer|unleash|unleashplayer",
+  "unload_ammo|unloadammoplayer|unloadammorogueexile|vaalbloodpriestexsanguinate",
+  "vaalincursionarchitectprojectilechaos|vaalincursionarchitectprojectilechaos2",
+  "vaalincursionarchitectprojectilechaos2clone|vaalincursionarchitectprojectilechaosclone",
+  "vaalincursionarchitectprojectilechaoscombo|vaalincursionarchitectprojectilefire",
+  "vaalincursionarchitectprojectilefire2|vaalincursionarchitectprojectilefirecombo",
+  "vaalincursionarchitectprojectilelightning|vaalincursionarchitectprojectilelightning2",
+  "vaalincursionarchitectprojectilelightningcombo|vaalincursionarmourfirestorm|vaalincursionfirestorm",
+  "vaalincursionlegionfirestorm|vaalincursionsuperfirestorm|vaalstormcallerballlightning|valakos_charge",
+  "valakoschargeplayer|verisium_manifestation|verisiummanifestationplayer|vile_disruption",
+  "viledisruptionplayer|vine_arrow|vinearrowplayer|vinearrowrogueexileranger2|viridis_wrath",
+  "viridis_wrath_entangle|viridiswrathentangleplayer|viridiswrathplayer|voidmageelementalweakness",
+  "volatile_dead|volatiledeadplayer|volcano|volcanoplayer|voltaic_barrier|voltaic_mark|voltaicbarrierplayer",
+  "voltaicmarkplayer|vulnerability|vulnerabilityplayer|walking_calamity|walkingcalamityplayer|war_banner",
+  "warbannerplayer|warcrysquire|wardbound_minions|wardboundminionsplayer|warding_steel_nova",
+  "weapongrantedchaosboltplayer|weapongrantedchaosboltrogueexilewitch2|weaver_trap|weavertrapthrowplayer",
+  "whirlwind_lance|whirlwindlanceplayer|whirlwindlancerogueexilehuntress1|whispers_of_the_damned",
+  "whispersofthedamnedplayer|wind_blast|windswordrogueexile|witch_hunter_mark|witchhuntermarkplayer",
+  "wolf_cross_slash_mark|wolfarctichowlplayer|wolfpouncemarkplayer|wyvern_flame_breath",
+  "wyvernflamebreathplayer",
+];
+const _CAN_CANCEL_PACK = [
+  "black_powder_blitz|blackpowderblitzplayer|blink|blinkplayer|blinksandplayer|bloodstalker",
+  "bloodstalkerplayer|channelled_sand_scour|channelledsandbladerogueexileduelist1|channelledsandscourplayer",
+  "channelledsandscourrogueexile|disengage|disengageplayer|disengagerogueexilehuntress1|duplicity",
+  "duplicityplayer|engage|engageplayer|engagerogueexile|engagerogueexileduelist1|escape_shot",
+  "escapeshotplayer|escapeshotrogueexileranger1|frozen_locus|frozenlocusplayer|nightmare|nightmareplayer",
+  "parry|parry_dagger|parry_quarterstaff|parry_sword|parry_sword_twohand|parrydaggerplayer|parryplayer",
+  "parryquarterstaffplayer|parryswordplayer|parryswordtwohandplayer|redirection|redirectionplayer",
+  "runic_reprieve|runicreprieveplayer|sand_blink|shadowstep|shadowstepplayer|shield_block|shieldblockplayer",
+  "shieldblockrogueexilewarrior2|shroud|shroudplayer|wave_of_frost|waveoffrostplayer|wing_blast",
+  "wingblastplayer|wolf_cross_slash|wolfcrossslashplayer",
+];
+const _CHANNEL_PACK = [
+  "arctic_cyclone|arcticcycloneplayer|avarius_divine_beam|bear_fury_of_the_mountain|bear_rampage",
+  "bearfuryofthemountainplayer|bearrampageplayer|blade_plunge|blade_vortex|bladeplungeplayer",
+  "bladeplungerogueexile|bladevortexplayer|blight|bonestorm|bonestormplayer|bonestormrogueexilewitch1",
+  "candlemakers_incinerate_player|candlemakersincinerateplayer|channel_shield_charge",
+  "command_minion_channelled|commandsanddjinnhandslamplayer|crushing_earth|crushingearthplayer|cyclone",
+  "cyclone_channelled|cycloneplayer|cyclonerogueexile|death_blast|deathblastplayer|detonating_arrow",
+  "detonatingarrowplayer|djinn_hand_slam|duplicity|duplicityplayer|empowered_medallion",
+  "empoweredmedallionplayer|executionerchannelledslam|flameblast|flameblastplayer",
+  "flameblastrogueexilesorceress2|gabloodfevercaptainhookspin|gachimeradownwardflamebreath",
+  "gacyclopsbosshulksmash|gaexpeditionscythedtt|gaheisttemplarmelee2hslash|gaheisttemplarshieldbash",
+  "gaheisttemplarshieldbashelite|gaheisttemplarshieldbashminiboss|gaheisttemplarspearthrust",
+  "gaheistthugcleavewave|gaheistthugcleavewavewithshield|gaheistthuggroundslam",
+  "gaheistthuggroundslamminiboss|gaheistthugrangedshotgun|gaheistthugspearthrust|gainterruptharborboss",
+  "gathering_storm|gatheringstormexilemonk1|gatheringstormplayer|gavqcbloodwavesvampdash",
+  "geneticsscientistfemalevbeam|geneticsscientistmalevbeam|geneticsscientistmalevbeamclone",
+  "geometry_attack_channelled|geometry_projectiles_attack_channelled|geometry_spell_channelled",
+  "gpheisttemplarrangedsnipe|gscreepyhagprojectilechannel|gscyclopsbossflamesmash|gsdeliriumbossfireflurry",
+  "gsdeliriumbosslightningflurry|gsdemonclawbossbullethell|gsdemonicspikerbarrage",
+  "gsdoryanihumanbossconstantlightning|gsexpeditionprimordialbossfeedchannel|gsheadbombbeam",
+  "gsheistrobotpyrenukebeamchannelled|gsheistscienceundeadportalchannel",
+  "gsheisttemplarballlightningchokepoint|gsheisttemplarcasterchannelledblast|gsicecasterchannel",
+  "gsicecasterexpeditionspikechannel|gsmundanemagichannelmortar|gsmundanemagirunemarkedcenserpoisoncloud",
+  "gsperennialkingasalalightningbolt|gsperennialkingasalasandstormdefense|gsprisonerkneel",
+  "gsritualwendigobossvacuum|gsserpentcasterbossminionemerge|gsserpentcasterbosssnakeswarm",
+  "gssoulcasterjademortar|gsstarfallknightbossswordminigun|gsvoodookingritual|handslamsanddjinn",
+  "heistthugelitegroundslamlong|hollow_form|incinerate_player|incinerateplayer",
+  "incineraterogueexilesorceress1|kinetic_overload|kineticoverloadplayer|lightless_stalker_gaze",
+  "lightlessstalkergazeplayerminion|maligaros_perfection|maligarosperfectionplayer|meditate|meditateplayer",
+  "metahollowformplayer|mounted_charge|mountedchargeplayer|mtx_direct_line_of_ants",
+  "mtxdirectlineofantsplayer|oil_barrage|oilbarrageplayer|parry|parry_dagger|parry_quarterstaff|parry_sword",
+  "parry_sword_twohand|parrydaggerplayer|parryplayer|parryquarterstaffplayer|parryswordplayer",
+  "parryswordtwohandplayer|perfect_draw|perfect_squall|perfect_strike|perfectdrawplayer|perfectsquallplayer",
+  "perfectstrikeplayer|pilot_row_boat|pilotrowboatplayer|plasma_blast|plasmablastplayer",
+  "plasmablastrogueexilemercenary2|plungingbladerogueexileduelist1|readiedstanceplayer|ready_stance",
+  "redirection|redirectionplayer|resonating_shield|resonatingshieldplayer",
+  "resonatingshieldrogueexilewarrior2|runic_reprieve|runic_tempering|runicreprieveplayer",
+  "runictemperingplayer|shield_block|shieldblockplayer|shieldblockrogueexilewarrior2|shieldchargeplayer",
+  "siege_of_sands|siege_of_time|siegeofsandsplayer|siegeoftimeplayer|snipe|snipeplayer",
+  "sniperogueexileranger1|soulextractionplayer|spinning_flail|spinningflailplayer|stormhunt|stormhuntplayer",
+  "sunworshipperfirelaser|supercharged_slam|superchargedslamplayer|superchargedslamrogueexilewarrior1",
+  "temper_weapon|temperweaponplayer|the_flawed_edict|theflawededictplayer|trialmastercyclone",
+  "twilightsorcerorfirelaser|volcano|volcanoplayer|wither_channel|witherplayer|worldcutter",
+  "worldcutterplayer|worldcutterrogueexile|wyvern_flame_breath|wyvernflamebreathplayer",
+];
+const _TRAVEL_PACK = [
+  "balbalawhirl|bear_rampage|bearrampageplayer|betrayalleapslamchampion|black_powder_blitz",
+  "blackpowderblitzplayer|blade_flurry|blink|blinkplayer|blinksandplayer|bloodfeverboarcharge",
+  "bloodfeverboarchargetopple|bonecultistshieldcharge|bramblerhoatablecharge|carrioncrowwhirlingblades",
+  "channel_shield_charge|chayula_clone_body_swap|chayulaclonebodyswapplayer|corpsewheelcharge",
+  "crowbellbellcharge|crowbellleapslam|crowbellleapslamenraged|cultistbonegolemleapslam",
+  "deliriumminionleapslam|delveleapslamcavedweller|disengage|disengageplayer|disengagerogueexilehuntress1",
+  "drive_by_charge|dunelurkershieldcharge|executionerminionleapslam|forsakenchargefar|gathering_storm",
+  "gatheringstormexilemonk1|gatheringstormplayer|gorechargercharge|gorechargerchargeincursion",
+  "gorechargermountcharge|harvestbeastcharge|harvestgoatmanleapslam|harvesthulkleapslam",
+  "harvesthulkleapslamenraged|harvestrhexleapslam|harvesttacoleapslam|heistcultistunarmedleap",
+  "heistmilitaryeliteshieldcharge|heistmilitaryminibossshieldcharge|heistrobodogcharge",
+  "heistrobotclockworkroll|leap_slam|leap_slam_cooldown|leap_slam_squire|leapslamplayer",
+  "leapslamrogueexilewarrior1|leapslamsquire|mastodoncharge|mastodonchargepoem|molten_crash",
+  "moltencrashplayer|monsterleapslamfoothills|monstermodshroudwalker|monstermodshroudwalker2",
+  "mossmonsterwhirlingblades|mounted_charge|mountedchargeplayer|mutewindwomanwhirlingblades",
+  "nightfall_embrace_the_fall|nightfall_soaring_midnight|nightfallembracethefallplayer",
+  "nightfallsoaringmidnightplayer|palefrogshieldcharge|perfect_draw|perfectdrawplayer",
+  "playermonstermodshroudwalker|playermonstermodshroudwalker2|playtest_slam|playtestslam",
+  "quadrillashieldcharge|rathbreakercharge|rending_dash|rendingdashplayer|rendingdashrogueexile",
+  "rhoashieldcharge|rhoashieldchargetaunt|rhoashieldchargetauntharvest|righteous_descent",
+  "righteousdescentplayer|rockslidershieldcharge|rockslidershieldchargesanctum|sand_blink|shadowstep",
+  "shadowstepplayer|shield_charge|shieldchargeplayer|shroud|shroudplayer|skewer|skewerplayer|smoke_mine",
+  "stampede|stampedeplayer|stampederogueexilewarrior2|stonebackrhoatablecharge|swollenmillerchargefar",
+  "swollenmillerchargemediumnear|swollenmillerchargenear|table_charge|tcancestralleaguekaruihulk",
+  "tcbaronbosshowlchargeout|tcbaronbosshumanimpale|tcbloodelementalgush|tcbreachhandmagespiderdash",
+  "tcchaosgodrangedfodder|tcchaosgodtriceratops|tccockroachmancharge|tccrowbell|tcdoombosssumodash",
+  "tcexcavatororbcharge|tcexpeditionantcarriercharge|tcexplodingpigcharge|tcexplodingpigpetcharge",
+  "tcfallengodchaoscharge|tcfallengodchaoschargesanctified|tcfallenknightportalin|tcfallenknightstartfight",
+  "tcfallenstag|tcgemlingbossbloodhunt|tcgemlingbossbloodhuntempowered",
+  "tcgemlingbossbloodhuntempoweredbounce|tcgemlingbossbloodhuntempoweredcrash|tcgladiatorpitbull",
+  "tcgoldenonesunarmedcharge|tcharborbosscharge|tcharborbosschargeclone|tchellscapepaleelite2charge",
+  "tcicegoblincharge|tcignadukbroomchargecrash|tcignadukbroomchargeintro|tcignadukbroomchargenoend",
+  "tcignadukbroomchargenostart|tcignadukbroomchargenostartnoend|tcjavelincharge|tclieutenantbrutecharge",
+  "tcogthebonewallflamecharge|tcprimordialhoundcharge|tcquadrillacharge|tcqwe_new_entries_go_above_me",
+  "tcrathbreakerdrivebycharge|tcsavagebruteclawcharge|tcspiritboarcharge|tcspiritofthecat|tcspiritoxcharge",
+  "tcswollenmillercharge|tcswollenmillerchargeenraged|tctamedgoblinbeastgoblinrelease|tctawhoaboarcharge",
+  "tctwilghtordersoldiercharge|templarcultistshieldcharge|tenderizerchargefar|thunderous_leap",
+  "thunderousleapplayer|thunderousleaprogueexilehuntress2|tombstalkerleapslam|uniquerendingdashplayer",
+  "vaalconstructgolemlightningcharge|vaulting_impact|vaultingimpactexilemonk1|vaultingimpactplayer",
+  "wolf_pounce|wolfleapattackminion|wolfpounceplayer",
+];
+const _UNINTERRUPTIBLE_PACK = [
+  "affliction_boss_final_grow_beam|architect_blood_beam|architect_blood_explosion|architectbloodexplosion",
+  "azmeripictstaffteleport|balbalaflickerclonestrike|balbalaflickerclonestrikeend",
+  "balbalahideandseekdisappear|balbalaminionfinisher|balbalateleportstrike1|balbalateleportstrike2",
+  "beetleswarmexplode|blobsuicideexpolde|bloodfeverboarcharge|bloodfeverboarchargetopple",
+  "bogcorpsevolatileexplosion|bombadier_destructive_link|brinerotconduitplayer|change_to_stance1",
+  "change_to_stance3|change_to_stance4|changetostance1heist|conduit_of_the_brinerot|corpse_beetle_explode",
+  "corpsebeetleexplode|crowbellgrabbelleas|crowbellsmashdoor|crowbellsmashgateeas|cts3midwifeboss",
+  "cts3prisonerbossback|cts3prisonerbossfront|cts4prisonerbossback|cts4prisonerbossfront|dancing_mirages",
+  "dancingmiragesplayer|dash_attack_to_target|dash_to_target|dattgimpdogmanleapslam|death_from_above",
+  "death_storm|deathfromabovedaemonminion|deathstormskeletonstormmageminion|deliriumdeathzoneexplosion1",
+  "deliriumdeathzoneexplosion2|deliriumdeathzoneexplosion3|deliriumdeathzoneexplosion4",
+  "deliriumdeathzoneexplosion5|deliriumdeathzoneexplosion6|deliriumdeathzoneexplosion7",
+  "deliriumdeathzoneexplosion8|deliriumdemonbeam|deliriumdemonorbdetonation|deliriumdemonteleportattack",
+  "destructivelinkskeletonbombadierminion|drownedcrewsuicideexplosion",
+  "drownedcrewsuicideexplosionanchorencounter|dttchaosgodtriheadbatleapslam|dttheistrobotdronebreath",
+  "dttheistrobotskitterbot|dttheistthugmelee2leap|dttmutewindmandualswordgrimleapslam",
+  "dttwildbreachbossleapslam|eaablackjaw2tripleslam|eaablackjawtripleslam|eaabloodpriestessclonestrike",
+  "eaachronoprincemanysidedstrike|eaadeliriumdemonslashcastcombofire",
+  "eaadeliriumdemonslashcastcombolightning|eaaessencehorrorreapercyclone|eaaexecutionerleapslam",
+  "eaaexpeditionvoranacyclone|eaaheistmilitarypolearmdoublespin|eaasanctumrinsnipe|eaasanctumspinningslam",
+  "eaaspymasterclonestrike|eaatwilightexecutionerconquerorsleapslam|eaaultimatumrevenantteleport",
+  "eaaultimatumrevenantteleportrank2|eaaultimatumrevenantteleportrank3|eaavaalforgemanrunemarkedgoldstrike",
+  "eaavolcanicgolempulse|eaavoranacomboattack|earattlecagepulse|easanchoritemotherrunemarkedsporeburst",
+  "easasalagatecrankpush|easbaronbosshowlfogfade|easblackjaw2firebreathlacerate",
+  "easblackjawfirebreathlacerate|easdemonclawbossflameseedmultispawn|easessencehorrorreaperteleport",
+  "easexpeditionapparitionemergemirror|easexpeditionapparitionsubmergemirror",
+  "easexpeditionapparitionteleport|easheistmilitaryminibossfireclonewall|easheistmindcontrolsuicide",
+  "easheistrobotdronedashback|easheistrobotdronedashforward|easheistrobotdronedashleft",
+  "easheistrobotdronedashright|easheistrobotpyrebeamsweep|easheistscienceunarmedgastime",
+  "easprisonerbossballistaback1|easprisonerbossballistaback2|easprisonerbossballistafront1",
+  "easprisonerbossballistafront2|eassanctumgargoyleflamebreath|eassanctumpurifierswordstorm",
+  "easswampbehemothbackup|easswampbehemothtreethrow|eastitanbossflamewalkleft|eastitanbossflamewalkright",
+  "easvaalbloodpriestbodyswap|easvaalbloodpriestessbodyswap|easvoranateleport|easvoranateleportfast",
+  "edsnecroexplodingball|effect_driven_spell|egheistpulllever|empty_action_attack|empty_action_attack_2",
+  "empty_action_spell|empty_action_spell_2|empty_action_spell_3|empty_action_spell_4|empty_action_spell_5",
+  "empty_action_spell_no_los|emptyactionattackarbalestmultishot|emptyactionattackarchitectcombo",
+  "emptyactionbetrayalskeletoncannonbombard|emptyactiondelvedweller|emptyactionincursionprojectileruckus",
+  "emptyactionincursionweaponstorm|emptyactionlegionhyrrisfishrocketjump|emptyactionlegionkaruisniperain",
+  "emptyactionmutewindbanditcombo|emptyactionmutewindbanditleap|emptyactionqiongqispiked",
+  "emptyactionspellarchitectcombo|emptyactionspellvaalarchitect2|emptyactiontriggertriggercascade",
+  "enrageskeletonreaverminion|execute_geal|executionerchannelledslam|expanding_cone_waves|expanding_pulse",
+  "expandingpulse|expeditionmedvedcomboattack|forge_of_the_redblade|gaabyssmorayclantailswipedetonation",
+  "gaolrothgroundslaminitial|gaserpentcasterbosstailswipedetonation|gasshotskeletonsniperminion",
+  "geometry_attack|geometry_spell|geometry_spell_channelled|geometry_trigger",
+  "geometrytriggerhyrriwatersprouts|goatmanleapslam|greathuntpackleaderminion|gsparasiteblobsuicideexpolde",
+  "gsprisonerkneel|gsserpentcasterbossminionemerge|gsserpentcasterbosssnakeswarm|gsvoodookingritual",
+  "gtgargoyleprojectilebarragepoem|hagexpandingconetest|hellscape_tentacle_grab",
+  "hellscapefleshbosstentaclegrab|ice_bomb|icebombskeletonmageminion|incursionsummondemondaemon",
+  "incursionsummonpipe|jellyfishnettlersuicideexplode|karuicaptainbossphase1tophase2",
+  "karuicaptainbossphase2tophase3|karuicaptainbossphase3tophase1|legionhyrriteleport",
+  "legionhyrriteleportactual|legionhyrriteleportspinningdeath|legionhyrriteleportspinningdeathactual",
+  "marker_warp|mastodonchargepoem|melee|molten_forge|moltenforgeanvilplayer|monkey_throw|monkeythrow",
+  "mutewindtempestplayer|mutewindtempestsnowballplayer|packleader_great_hunt|palehulktentaclegrab",
+  "palewalkerwaterclonesuicideexplode|rattlecagechangestance|reaver_add_enrage_buff|redblade_forge_eruption",
+  "redblade_forge_flare|redbladeforgeeruptionplayer|redbladeforgeflareplayer|redbladeforgeplayer",
+  "rockslidershieldcharge|rockslidershieldchargesanctum|sanctumwispsuicideexplode|shield_charge",
+  "skitterbotcorneredsuicideexplode|sniper_gas_shot|ssmnecrobullethellorb|ssmnecrobullethellorbdeath",
+  "ssmnecrobullethellorbvolatile|sudokutotemexpandingshocknova|suicide_explosion",
+  "summon_specific_monsters_on_self|summon_specific_monsters_on_target|supercharged_slam",
+  "swollenmilleremptyactionengage|table_charge|tcbaronbosshumanimpale|tcbloodelementalgush",
+  "tcbreachhandmagespiderdash|tcdoombosssumodash|tcexcavatororbcharge|tcexplodingpigcharge",
+  "tcexplodingpigpetcharge|tcfallengodchaoscharge|tcfallengodchaoschargesanctified|tcfallenknightportalin",
+  "tcgemlingbossbloodhunt|tcgemlingbossbloodhuntempowered|tcgemlingbossbloodhuntempoweredbounce",
+  "tcgemlingbossbloodhuntempoweredcrash|tcgladiatorpitbull|tcicegoblincharge|tcignadukbroomchargecrash",
+  "tcignadukbroomchargeintro|tcignadukbroomchargenoend|tcignadukbroomchargenostart",
+  "tcignadukbroomchargenostartnoend|tcjavelincharge|tcprimordialhoundcharge|tcrathbreakerdrivebycharge",
+  "tcsavagebruteclawcharge|tcspiritboarcharge|tcspiritofthecat|tcspiritoxcharge",
+  "tctamedgoblinbeastgoblinrelease|tctawhoaboarcharge|tctwilghtordersoldiercharge|teleport|teleport_no_los",
+  "teleportgeneticsscientist|teleportmastodonnecromancerboss|teleporttrialmasterboss|tempest_bell",
+  "tempest_of_the_mutewind|tempest_of_the_mutewind_snowball|tempestbellplayer|temporal_rift",
+  "temporalriftplayer|tenderizerchargefar|terracottakamikazesuicideexplode|theteleporttrialmasterboss",
+  "titangrottowispsuicideexplode|twilightorderjudgecorruptedlightningwarp|ultimatumpyramidbeams",
+  "ultimatumpyramidbeams2|ultimatumpyramidbeamsreverse|ultimatumpyramidbeamsreverse2",
+  "vaalconstructgolemlightningcharge|voodookingteleport|voodookingteleportflee",
+];
+const _QUEUE_MS_PACK = [
+  "armour_piercing_rounds_ammo=1000|armourpiercingboltsammoplayer=1000|black_powder_blitz=100",
+  "blackpowderblitzplayer=100|cluster_grenade=2000|cluster_trap=1000|clustergrenadeplayer=2000",
+  "clustertrapplayer=1000|crossbowrequiemammoplayer=1000|dodge_roll=100|dodgerollplayer=100",
+  "dodgerollplayertutorial=100|dodgerollrogueexilegeneric=100|explosive_grenade=1000",
+  "explosive_shot_ammo=1000|explosivegrenadeplayer=1000|explosivegrenaderogueexilemercenary1=1000",
+  "explosiveshotammoplayer=1000|explosiveshotammorogueexilemercenary1=1000|flash_grenade=1000",
+  "flashgrenadeplayer=1000|flashgrenaderogueexilemercenary1=1000|fragmentation_rounds_ammo=1000",
+  "fragmentationroundsammoplayer=1000|fragmentationroundsammorogueexilemercenary1=1000",
+  "galvanic_rounds_ammo=1000|galvanicroundsammoplayer=1000|glacial_bolt_ammo=1000",
+  "glacialboltammoplayer=1000|graven_stakes_ammo=1000|gravenstakesammoplayer=1000",
+  "hailstorm_rounds_ammo=1000|hailstormroundsammoplayer=1000|hailstormroundsammorogueexile=1000",
+  "hailstormroundsammorogueexilemercenary2=1000|high_velocity_rounds_ammo=1000",
+  "highvelocityroundsammoplayer=1000|ice_shards_ammo=1000|iceshardsammoplayer=1000",
+  "incendiary_shot_ammo=1000|incendiaryshotammoplayer=1000|meleegrenadelauncherplayer=1000|oil_grenade=1000",
+  "oilgrenadeplayer=1000|oilgrenaderogueexilemercenary1=1000|permafrost_bolts_ammo=1000",
+  "permafrostboltsammoplayer=1000|plasma_blast_ammo=1000|plasmablastammoplayer=1000",
+  "plasmablastammorogueexilemercenary2=1000|player_melee_grenade_launcher=1000|rapid_shot_ammo=1000",
+  "rapidshotammoplayer=1000|rapidshotammorogueexilemercenary1=1000|requiem_ammo=1000|shock_grenade=1000",
+  "shockburst_shards_ammo=1000|shockburstshardsammoplayer=1000|shockgrenadeplayer=1000",
+  "siege_cascade_ammo=1000|siegecascadeammoplayer=1000|siegecascadeammorogueexilemercenary2=1000",
+  "stormblast_bolts_ammo=1000|stormblastboltsammoplayer=1000|sulphite_grenade=1000",
+  "sulphitegrenadeplayer=1000|toxic_grenade=1000|toxicgrenadeplayer=1000|unload_ammo=1000",
+  "unloadammoplayer=1000|unloadammorogueexile=1000",
+];
+const _ACTIVE_BLOCK_PACK = [
+  "shield_block=0:-1|hazardous_holdout=0:-1|parry=0:0.3|channel_shield_charge=0.416:-1",
+  "resonating_shield=0:-1|runic_reprieve=0:-1",
+];
+const _SKILL_KIND_PACK = [
+  "raise_zombie=minion|skeletal_warrior=minion|skeletal_archer=minion|skeletal_sniper=minion",
+  "skeletal_arsonist=minion|skeletal_cleric=minion|skeletal_frost_mage=minion|skeletal_storm_mage=minion",
+  "skeletal_reaver=minion|skeletal_brute=minion|raging_spirits=minion|unearth_bone_construct=minion",
+  "profane_ritual=offering|bone_offering=offering|pain_offering=offering|soul_offering=offering",
+  "temporal_chains=curse|enfeeble=curse|flammability=curse|conductivity=curse|hypothermia=curse",
+  "despair=curse|vulnerability=curse|snipers_mark=mark|freezing_mark=mark|voltaic_mark=mark",
+  "bloodhounds_mark=mark|seismic_cry=warcry|infernal_cry=warcry|ancestral_cry=warcry|fortifying_cry=warcry",
+  "blasphemy=persistent|cast_on_ignite=persistent|cast_on_freeze=persistent|cast_on_shock=persistent",
+  "cast_on_crit=persistent|cast_on_minion_death=persistent|wind_dancer=persistent|ghost_dance=persistent",
+  "herald_of_ash=persistent|herald_of_ice=persistent|herald_of_thunder=persistent",
+  "herald_of_plague=persistent|grim_feast=persistent|archmage=persistent|blink=travel",
+  "combat_frenzy=persistent|scavenged_plating=persistent|overwhelming_presence=persistent",
+  "time_of_need=persistent|magma_barrier=persistent|alchemists_boon=persistent",
+  "lingering_illusion=persistent|withering_presence=persistent",
+];
+
+function _unpackSet(chunks) {
+  const out = new Set();
+  for (let i = 0; i < chunks.length; i++) {
+    const parts = chunks[i].split('|');
+    for (let j = 0; j < parts.length; j++) {
+      if (parts[j]) out.add(parts[j]);
+    }
+  }
+  return out;
+}
+
+function _unpackNumMap(chunks) {
+  const out = new Map();
+  for (let i = 0; i < chunks.length; i++) {
+    const parts = chunks[i].split('|');
+    for (let j = 0; j < parts.length; j++) {
+      const eq = parts[j].indexOf('=');
+      if (eq > 0) out.set(parts[j].slice(0, eq), Number(parts[j].slice(eq + 1)) || 0);
+    }
+  }
+  return out;
+}
+
+function _unpackStrMap(chunks) {
+  const out = new Map();
+  for (let i = 0; i < chunks.length; i++) {
+    const parts = chunks[i].split('|');
+    for (let j = 0; j < parts.length; j++) {
+      const eq = parts[j].indexOf('=');
+      if (eq > 0) out.set(parts[j].slice(0, eq), parts[j].slice(eq + 1));
+    }
+  }
+  return out;
+}
+
+function _unpackBlockMap(chunks) {
+  const out = new Map();
+  for (let i = 0; i < chunks.length; i++) {
+    const parts = chunks[i].split('|');
+    for (let j = 0; j < parts.length; j++) {
+      const eq = parts[j].indexOf('=');
+      if (eq <= 0) continue;
+      const k = parts[j].slice(0, eq);
+      const colon = parts[j].indexOf(':', eq + 1);
+      if (colon <= eq) continue;
+      const fromSec = Number(parts[j].slice(eq + 1, colon));
+      const toSec = Number(parts[j].slice(colon + 1));
+      out.set(k, Object.freeze({ fromSec, toSec: toSec < 0 ? Infinity : toSec }));
+    }
+  }
+  return out;
+}
+
+export const UNROLLABLE_SKILL_SET = _unpackSet(_UNROLLABLE_PACK);
+export const NO_CANCEL_BEFORE_CONTACT_SET = _unpackSet(_NO_CANCEL_PACK);
+export const USABLE_WHILE_MOVING_SET = _unpackSet(_MOVE_WHILE_PACK);
+export const CAN_CANCEL_ACTIONS_SET = _unpackSet(_CAN_CANCEL_PACK);
+export const CHANNEL_SKILL_SET = _unpackSet(_CHANNEL_PACK);
+export const TRAVEL_SKILL_SET = _unpackSet(_TRAVEL_PACK);
+export const UNINTERRUPTIBLE_SKILL_SET = _unpackSet(_UNINTERRUPTIBLE_PACK);
+export const QUEUE_TIME_OVERRIDE_MAP = _unpackNumMap(_QUEUE_MS_PACK);
+export const ACTIVE_BLOCK_HEAVY_STUN_MAP = _unpackBlockMap(_ACTIVE_BLOCK_PACK);
+export const SKILL_KIND_MAP = _unpackStrMap(_SKILL_KIND_PACK);
+
+export const SKILL_COMBAT_CATALOG_COUNTS = Object.freeze({
+  unrollable: UNROLLABLE_SKILL_SET.size,
+  noCancelBeforeContact: NO_CANCEL_BEFORE_CONTACT_SET.size,
+  usableWhileMoving: USABLE_WHILE_MOVING_SET.size,
+  canCancelActions: CAN_CANCEL_ACTIONS_SET.size,
+  channel: CHANNEL_SKILL_SET.size,
+  travel: TRAVEL_SKILL_SET.size,
+  uninterruptible: UNINTERRUPTIBLE_SKILL_SET.size,
+  queueOverrides: QUEUE_TIME_OVERRIDE_MAP.size,
+  activeBlockWindows: ACTIVE_BLOCK_HEAVY_STUN_MAP.size,
+  skillKinds: SKILL_KIND_MAP.size,
+});
+
+function _normSkillKey(raw) {
+  if (!raw) return '';
+  return String(raw).trim().toLowerCase();
+}
+
+function _normSnakeKey(k) {
+  return k.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+export function isUnrollableSkill(skillIdOrName) {
+  const k = _normSkillKey(skillIdOrName);
+  if (!k) return false;
+  return UNROLLABLE_SKILL_SET.has(k);
+}
+
+export function getSkillQueueTimeMs(skillIdOrName, defaultMs = 400) {
+  const k = _normSkillKey(skillIdOrName);
+  if (!k) return defaultMs;
+  const hit = QUEUE_TIME_OVERRIDE_MAP.get(k);
+  if (hit !== undefined) return hit;
+  const sn = _normSnakeKey(k);
+  const hit2 = QUEUE_TIME_OVERRIDE_MAP.get(sn);
+  return hit2 !== undefined ? hit2 : defaultMs;
+}
+
+export function lookupSkillCombatFlags(skillIdOrName, out = null) {
+  const k = _normSkillKey(skillIdOrName);
+  const sn = k ? _normSnakeKey(k) : '';
+  const target = out && typeof out === 'object' ? out : {};
+  const has = (setObj) => Boolean(k && (setObj.has(k) || (sn && setObj.has(sn))));
+  target.unrollable = has(UNROLLABLE_SKILL_SET);
+  target.noCancelBeforeContact = has(NO_CANCEL_BEFORE_CONTACT_SET);
+  target.usableWhileMoving = has(USABLE_WHILE_MOVING_SET);
+  target.canCancelActions = has(CAN_CANCEL_ACTIONS_SET);
+  target.isChannel = has(CHANNEL_SKILL_SET);
+  target.isTravel = has(TRAVEL_SKILL_SET);
+  target.uninterruptible = has(UNINTERRUPTIBLE_SKILL_SET);
+  target.queueTimeMs = getSkillQueueTimeMs(k, 400);
+  target.skillKind = (k && (SKILL_KIND_MAP.get(k) || (sn && SKILL_KIND_MAP.get(sn)))) || '';
+  return target;
+}
+
+export function lookupActiveBlockHeavyStunWindow(skillIdOrName) {
+  const k = _normSkillKey(skillIdOrName);
+  if (!k) return null;
+  const direct = ACTIVE_BLOCK_HEAVY_STUN_MAP.get(k);
+  if (direct) return direct;
+  const sn = _normSnakeKey(k);
+  return ACTIVE_BLOCK_HEAVY_STUN_MAP.get(sn) || null;
+}
+
+export function lookupSkillKind(skillIdOrName) {
+  const k = _normSkillKey(skillIdOrName);
+  if (!k) return '';
+  return SKILL_KIND_MAP.get(k) || SKILL_KIND_MAP.get(_normSnakeKey(k)) || '';
+}

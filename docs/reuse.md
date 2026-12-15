@@ -19,7 +19,13 @@ call. A new shared piece adds its row here in the same commit. Files are in `scr
 | Settings | `Settings.js` | `get(plugin, defaults)`, `set(plugin, key, value)`, `setMultiple(plugin, values)` | a settings file of your own |
 | Movement packets | `movement.js` | `sendMoveGridDir(dx, dy)`, `stopMovement()`, `sendBotMoveTo(dx, dy)` | build a move packet elsewhere |
 | Movement in the mapper | `movement_intents.js` | `MI.walk`, `MI.step`, `MI.hold`, ... with a `MOV` owner token | call a walker or `movement.js` from mapper code |
-| Skill packets | `rotation_builder.js` | `buildTargetPacket`, `buildSelfPacket`, `buildDirectionalPacket`, `executeChanneledSkill`, `sendStopAction` | write the bytes out again |
+| Every packet | `core/packets.js` | `OPCODES`, a `build...Packet` function, then `sendPacketSafe(api, bytes)` | write the bytes out again, or send without `sendPacketSafe` (it rate-limits each opcode) |
+| Skill packets | `rotation_builder.js` | `executeChanneledSkill`, `sendStopAction`; the builders come from `core/packets.js` | write the bytes out again |
+| Who counts as a target | `core/combat/hostile_gate.js` | `isLiveHostile(e)`, `findLiveHostile(list)`: the check every attack goes through | a hostile test of your own |
+| Memory offsets | `core/offsets.js` | `OFFSETS` and its `read...` functions; per-frame readers take an `out` object to fill | raw offsets in a plugin |
+| GUI widgets, `%` escaping | `core/imgui_theme.js` | `withWindow`, `withCard`, `uiButton`, `uiToggle`, ..., `escImGui(text)` | an `esc()` of your own |
+| Saved files | `core/safe_store.js` | `createSafeStore({ path, defaults })`: refuses to save over a file it could not read | `fs.writeFile` on a state file |
+| Timers that survive a pause | `core/session/clock.js` | `registerDeadlineShift(name, fn)` shifts your deadlines after an alt-tab or freeze | a deadline that ignores clock jumps |
 | Find a skill | `rotation_builder.js` | `findSkillByName(name)`, `getActiveSkills()` | store a skill's slot: it differs per character |
 | Bag and stash | `inventory.js` | `readInventory`, `canFit`, `freeSlots`, `getStashTabs`, `moveToStash`, `moveByHandle`, `INV` | read inventory memory |
 | Item filter | `pickit.js` | `matchesFilterRules`, `getItemData` | a second rule matcher |
@@ -47,9 +53,7 @@ places anyway, that is a good moment to move it into the shared file.
 
 | What | Copies in | Should be in |
 |---|---|---|
-| Interact packet (open, pick up, take) | `entity_actions.js`, `mapper.js`, `opener.js`, `pickit.js`, `portal_taker.js` | one builder |
-| Stop action packet | `entity_actions.js`, `rotation_builder.js`, and written out several times in `mapper.js` | `rotation_builder.js` `sendStopAction` |
-| Atlas travel packet | `atlas_plugin.js`, and several times in `mapper.js` | one builder |
-| `angleToDeltas` | `auto_dodge_core.js`, `rotation_builder.js` | `rotation_builder.js` |
-| Escaping `%` for ImGui | `atlas_plugin.js`, `bindings_test.js`, `buff_viewer.js`, `stash_sorter.js` | one exported `esc()` |
-| Grid to world ratio | `auto_dodge_core.js`, `esp.js`, `map_content.js`, `mapper.js` | one exported constant |
+| Grid to world ratio | `auto_dodge_core.js`, `core/geometry_attack_math.js`, `mapper/state.js`, `party_follower.js`, `quest/ui.js`, `rotation_builder.js`, `sekhema_helper.js` | one exported constant |
+
+The interact, stop-action and atlas packets, `angleToDeltas` and the `%` escape each have one implementation now
+(`core/packets.js`, `rotation_builder.js`, `core/imgui_theme.js`).

@@ -1,586 +1,1263 @@
-// portal_taker.js - Portal Taker Plugin for POE2
-// Finds nearby portals and provides quick interaction via packet
-
+import { POE2Cache } from './poe2_cache.js';
+import { isGameChatInputActive } from './core/orb_walker.js';
+import { stopMovement } from './movement.js';
+import { MB } from './movement_broker.js';
 import { Settings } from './Settings.js';
+import { hasCursorItem } from './inventory.js';
+import { isInGameMemorySafe, isUserPtr, readActorChannelState } from './core/offsets.js';
+import { buildInteractPacket, buildStopActionPacket, sendPacketSafe, isValidServerEntityId } from './core/packets.js';
+import { isEmbeddedWindowMode, onSessionReset } from './core/unified_menu_host.js';
+import {
+  PALETTE,
+  colorToU32,
+  escImGui,
+  rawDrawText,
+  getCachedMV,
+  getEffectiveAvailWidth,
+  withTheme,
+  withWindow,
+  setStandaloneWindowHints,
+  dockButton,
+  uiButton,
+  uiToggle,
+  uiSliderInt,
+  uiSliderFloat,
+  uiKpiStrip,
+  uiHelpMarker,
+  uiEmptyState,
+  gradientDivider,
+  gradientHeaderBar,
+  withCard,
+  hotkeyPill,
+  keyBadge,
+  settingsRow,
+  pushToast,
+} from './core/imgui_theme.js';
+import { isSekhemaPortalHazard } from './core/sekhema_guard.js';
+import { registerDeadlineShift, shiftTime } from './core/session/clock.js';
 
-const poe2 = new POE2();
+const _RX_H0 = /_/g;
+const _RX_H1 = /([a-z])([A-Z])/g;
+const _RX_H2 = /\/(?:particles|decals|audio)\//i;
+const _RX_H3 = /portal/i;
 
-// Settings
-let currentSettings = {
-  enabled: true,
-  searchRadius: 50,        // Grid units
-  autoShowOnPortal: true,  // Show button automatically when portal found
-  
-  // Settings window (separate from button)
-  settingsWindowX: 400,
-  settingsWindowY: 100,
-  showSettingsWindow: true,  // Show by default so users can configure
-  settingsWindowCollapsed: true,  // Start collapsed
-  
-  // Portal button (separate, moveable)
-  buttonX: 100,
-  buttonY: 100,
-  buttonOpacity: 0.20,     // 20% opacity by default - affects button itself
-  buttonLocked: false,     // Lock position when true
-  
-  // Hotkey
-  hotkeyEnabled: true,
-  hotkeyKey: ImGui.Key.F9,
-  hotkeyCtrl: false,
-  hotkeyShift: false,
-  hotkeyAlt: false
-};
+const PLUGIN_NAME = 'portal_taker';
+const MOUSE_BTN_LEFT = 0;
+const MOUSE_BTN_RIGHT = 1;
 
-// State
-let nearbyPortals = [];
-let lastSearchTime = 0;
-let searchIntervalMs = 500;
-let lastPlayerX = 0;
-let lastPlayerY = 0;
-let waitingForHotkey = false;
-let settingsLoaded = false;  // Track if settings have been loaded with valid player
-let noPlayerLogged = false;  // Throttle the pre-login "no player yet" log to one line
-
-// Key names for display
-const KEY_NAMES = {
-  [ImGui.Key.Space]: "Space",
-  [ImGui.Key.E]: "E", [ImGui.Key.T]: "T", [ImGui.Key.X]: "X",
-  [ImGui.Key.Q]: "Q", [ImGui.Key.R]: "R", [ImGui.Key.F]: "F",
-  [ImGui.Key.G]: "G", [ImGui.Key.V]: "V", [ImGui.Key.B]: "B",
-  [ImGui.Key.Tab]: "Tab",
-  [ImGui.Key.F1]: "F1", [ImGui.Key.F2]: "F2", [ImGui.Key.F3]: "F3", [ImGui.Key.F4]: "F4",
-  [ImGui.Key.F5]: "F5", [ImGui.Key.F6]: "F6", [ImGui.Key.F7]: "F7", [ImGui.Key.F8]: "F8",
-  [ImGui.Key.F9]: "F9", [ImGui.Key.F10]: "F10", [ImGui.Key.F11]: "F11"
-};
-
-function getKeyName(key) {
-  if (key === 0) return "None";
-  return KEY_NAMES[key] || `Key ${key}`;
-}
-
-function getHotkeyDisplayString() {
-  if (currentSettings.hotkeyKey === 0) return "None";
-  let str = "";
-  if (currentSettings.hotkeyCtrl) str += "Ctrl+";
-  if (currentSettings.hotkeyShift) str += "Shift+";
-  if (currentSettings.hotkeyAlt) str += "Alt+";
-  str += getKeyName(currentSettings.hotkeyKey);
-  return str;
-}
-
-// Default settings for reference and merging
-const DEFAULT_SETTINGS = {
+const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   searchRadius: 50,
   autoShowOnPortal: true,
   settingsWindowX: 400,
   settingsWindowY: 100,
   showSettingsWindow: true,
-  settingsWindowCollapsed: true,
+  settingsWindowCollapsed: false,
   buttonX: 100,
   buttonY: 100,
-  buttonOpacity: 0.20,
+  buttonOpacity: 0.78,
   buttonLocked: false,
   hotkeyEnabled: true,
-  hotkeyKey: ImGui.Key.F9,
+  hotkeyKey: 0,
   hotkeyCtrl: false,
   hotkeyShift: false,
-  hotkeyAlt: false
+  hotkeyAlt: false,
+});
+
+let currentSettings = { ...DEFAULT_SETTINGS };
+let nearbyPortals = [];
+let lastSearchTime = 0;
+const SEARCH_INTERVAL_MS = 350;
+const PORTAL_CLICK_COOLDOWN_MS = 350;
+const CLOSE_LOS_EXEMPT_U = 4;
+const SAME_AREA_PORTAL_CONFIRM_DIST_U = 150;
+let lastPortalTakeAt = 0;
+let _pendingPortalTake = null;
+let _lastPortalTakeResult = { status: 'none', at: 0 };
+
+export function computePortalTakeTiming(distU) {
+  const d = Number.isFinite(distU) && distU > 0 ? distU : 0;
+  const lockMs = Math.min(5000, Math.round(1200 + d * 25));
+  return { lockMs, claimMs: lockMs + 300, pendingMs: Math.max(4000, lockMs + 1500) };
+}
+
+export function getLastPortalTakeResult() {
+  return { ..._lastPortalTakeResult };
+}
+let lastTickFrame = -1;
+let lastTickAt = -1;
+let settingsLoaded = false;
+let currentPlayerName = null;
+let chipPosDirty = false;
+let settingsPosDirty = false;
+let applyChipPosOnce = false;
+let applySettingsLayoutOnce = false;
+let _unsubAreaChange = null;
+
+const hotkeyBinding = {
+  key: 0,
+  ctrl: false,
+  shift: false,
+  alt: false,
+  listening: false,
 };
 
-/**
- * Load settings from storage
- * Returns true if settings were loaded with a valid player, false otherwise
- */
+let _keyCodeNameMap = null;
+
+function getKeyName(key) {
+  if (!key || key === 0) return 'None';
+  if (!_keyCodeNameMap && typeof ImGui !== 'undefined' && ImGui.Key) {
+    _keyCodeNameMap = Object.create(null);
+    const entries = Object.entries(ImGui.Key);
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i][0];
+      const code = entries[i][1];
+      if (typeof code === 'number' && code > 0 && !_keyCodeNameMap[code]) {
+        _keyCodeNameMap[code] = name;
+      }
+    }
+  }
+  return (_keyCodeNameMap && _keyCodeNameMap[key]) || `Key ${key}`;
+}
+
+function resolveDefaultHotkeyKey() {
+  return (typeof ImGui !== 'undefined' && ImGui.Key && Number(ImGui.Key.F9)) || 0;
+}
+
+function getEffectiveDefaults() {
+  return {
+    ...DEFAULT_SETTINGS,
+    hotkeyKey: resolveDefaultHotkeyKey(),
+  };
+}
+
+function ensureDefaultHotkey() {
+  const f9 = resolveDefaultHotkeyKey();
+  if (f9 > 0 && !settingsLoaded && currentSettings.hotkeyKey === 0) {
+    currentSettings.hotkeyKey = f9;
+    hotkeyBinding.key = f9;
+  }
+}
+
+function getHotkeyDisplayString() {
+  if (!currentSettings.hotkeyKey) return 'None';
+  let str = '';
+  if (currentSettings.hotkeyCtrl) str += 'Ctrl+';
+  if (currentSettings.hotkeyShift) str += 'Shift+';
+  if (currentSettings.hotkeyAlt) str += 'Alt+';
+  str += getKeyName(currentSettings.hotkeyKey);
+  return str;
+}
+
+function releasePortalLocks(haltMotion = false) {
+  const heldMove =
+    haltMotion &&
+    POE2Cache._movementLockSource === PLUGIN_NAME &&
+    (typeof POE2Cache.isMovementLocked !== 'function' || POE2Cache.isMovementLocked());
+  const inFlightWalk = Boolean(haltMotion && _pendingPortalTake);
+  if (heldMove || inFlightWalk) {
+    try {
+      stopMovement(PLUGIN_NAME);
+      if (inFlightWalk) {
+        const api = POE2Cache.getRawPOE2();
+        if (api && isInGameMemorySafe(api)) {
+          sendPacketSafe(api, buildStopActionPacket(), { bypassRateLimit: true });
+        }
+      }
+    } catch (_) {}
+  }
+  POE2Cache.releaseInteraction(PLUGIN_NAME);
+  if (typeof POE2Cache.releaseMovementLock === 'function') {
+    POE2Cache.releaseMovementLock(PLUGIN_NAME);
+  } else if (POE2Cache._movementLockSource === PLUGIN_NAME) {
+    POE2Cache.clearAllMovementLocks();
+  }
+}
+
+function handleAreaChange() {
+  nearbyPortals = [];
+  lastSearchTime = 0;
+  lastPortalTakeAt = 0;
+  if (_pendingPortalTake) _lastPortalTakeResult = { status: 'ok-area-change', at: Date.now() };
+  _pendingPortalTake = null;
+  releasePortalLocks(true);
+}
+
+export function confirmSameAreaPortalMove(beforePos, afterPos, minDist = SAME_AREA_PORTAL_CONFIRM_DIST_U) {
+  if (
+    !beforePos ||
+    !afterPos ||
+    !Number.isFinite(beforePos.gridX) ||
+    !Number.isFinite(beforePos.gridY) ||
+    !Number.isFinite(afterPos.gridX) ||
+    !Number.isFinite(afterPos.gridY)
+  ) {
+    return false;
+  }
+  return Math.hypot(afterPos.gridX - beforePos.gridX, afterPos.gridY - beforePos.gridY) >= minDist;
+}
+
+function ensureAreaChangeSubscription() {
+  if (!_unsubAreaChange && typeof POE2Cache.onAreaChange === 'function') {
+    _unsubAreaChange = POE2Cache.onAreaChange(handleAreaChange);
+  }
+}
+
+function teardownAreaChangeSubscription() {
+  if (typeof _unsubAreaChange === 'function') {
+    _unsubAreaChange();
+  }
+  _unsubAreaChange = null;
+}
+
+function syncHotkeyBindingFromSettings() {
+  hotkeyBinding.key = currentSettings.hotkeyKey || 0;
+  hotkeyBinding.ctrl = !!currentSettings.hotkeyCtrl;
+  hotkeyBinding.shift = !!currentSettings.hotkeyShift;
+  hotkeyBinding.alt = !!currentSettings.hotkeyAlt;
+}
+
 function loadSettings() {
   try {
-    // Check if we have a valid player first
-    const player = poe2.getLocalPlayer();
-    if (!player || !player.playerName) {
-      if (!noPlayerLogged) {
-        console.log('[PortalTaker] No player yet, will load settings when in-game');
-        noPlayerLogged = true;
-      }
-      return false;
-    }
-    noPlayerLogged = false;  // got a player; allow one more log on a future logout
+    ensureDefaultHotkey();
+    const player = POE2Cache.getLocalPlayer();
+    const pName = Settings.getValidPlayerName(player);
+    if (!pName) return false;
+    if (settingsLoaded && currentPlayerName === pName) return true;
 
-    // Settings.get returns settings merged with defaults
-    const saved = Settings.get('portal_taker', DEFAULT_SETTINGS);
-    if (saved) {
-      Object.assign(currentSettings, saved);
+    currentPlayerName = pName;
+    const defaults = getEffectiveDefaults();
+    const saved = Settings.get(PLUGIN_NAME, defaults);
+    currentSettings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    if (!currentSettings.hotkeyKey && defaults.hotkeyKey > 0 && (!saved || saved.hotkeyKey === undefined)) {
+      currentSettings.hotkeyKey = defaults.hotkeyKey;
     }
-    console.log(`[PortalTaker] Settings loaded for player: ${player.playerName}`);
-    console.log(`[PortalTaker]   hotkeyKey: ${currentSettings.hotkeyKey}, buttonLocked: ${currentSettings.buttonLocked}`);
+    syncHotkeyBindingFromSettings();
     settingsLoaded = true;
+    chipPosDirty = false;
+    settingsPosDirty = false;
+    applyChipPosOnce = true;
+    applySettingsLayoutOnce = true;
     return true;
-  } catch (e) {
-    console.log('[PortalTaker] Error loading settings:', e);
+  } catch (_) {
     return false;
   }
 }
 
-/**
- * Save settings to storage
- */
-function saveSettings() {
+function saveSettings(patch = null) {
   try {
-    // Check if we have a valid player first
-    const player = poe2.getLocalPlayer();
-    if (!player || !player.playerName) {
-      console.log('[PortalTaker] Cannot save settings - no player');
+    if (patch && typeof patch === 'object') {
+      Settings.setMultiple(PLUGIN_NAME, patch);
       return;
     }
-    
-    // Use setMultiple to save all settings at once
-    Settings.setMultiple('portal_taker', currentSettings);
-    console.log('[PortalTaker] Settings saved');
-  } catch (e) {
-    console.log('[PortalTaker] Failed to save settings:', e);
-  }
+    const player = POE2Cache.getLocalPlayer();
+    if (!Settings.getValidPlayerName(player) && !settingsLoaded) return;
+    Settings.setMultiple(PLUGIN_NAME, currentSettings);
+  } catch (_) {}
 }
 
-/**
- * Get a friendly name for a portal from its metadata path
- */
-function getPortalDisplayName(entity) {
+function resetChipPosition() {
+  currentSettings.buttonX = DEFAULT_SETTINGS.buttonX;
+  currentSettings.buttonY = DEFAULT_SETTINGS.buttonY;
+  chipPosDirty = false;
+  applyChipPosOnce = true;
+  saveSettings();
+  pushToast(
+    'Portal Taker',
+    `Reset chip position to (${DEFAULT_SETTINGS.buttonX}, ${DEFAULT_SETTINGS.buttonY})`,
+    'gold',
+    2.0
+  );
+}
+
+function toggleSettingsWindow() {
+  currentSettings.showSettingsWindow = !currentSettings.showSettingsWindow;
+  if (currentSettings.showSettingsWindow) {
+    currentSettings.settingsWindowCollapsed = false;
+    applySettingsLayoutOnce = true;
+  }
+  saveSettings();
+}
+
+function openSettingsWindow() {
+  currentSettings.showSettingsWindow = true;
+  currentSettings.settingsWindowCollapsed = false;
+  applySettingsLayoutOnce = true;
+  saveSettings();
+}
+
+function clampToViewport(x, y, winW, winH) {
+  const vp =
+    typeof ImGui !== 'undefined' && typeof ImGui.getMainViewport === 'function' ? ImGui.getMainViewport() : null;
+  if (!vp || !vp.workPos || !vp.workSize) {
+    return { x, y };
+  }
+  const minX = vp.workPos.x + 8;
+  const minY = vp.workPos.y + 8;
+  const maxX = Math.max(minX, vp.workPos.x + vp.workSize.x - Math.max(40, winW) - 8);
+  const maxY = Math.max(minY, vp.workPos.y + vp.workSize.y - Math.max(40, winH) - 8);
+  return {
+    x: Math.max(minX, Math.min(maxX, x)),
+    y: Math.max(minY, Math.min(maxY, y)),
+  };
+}
+
+const MTX_TOWN_PORTAL_RX = /(?:^|[/\\])town_portals[/\\]/i;
+const ACT3_TIME_PORTAL_RX = /3_12[/\\]objects[/\\]timeportal|3_town[/\\]objects[/\\]townpastportal/i;
+
+export function getPortalDisplayName(entity) {
   if (entity.renderName && entity.renderName.length > 0) {
     return entity.renderName;
   }
-  
-  const path = entity.name || '';
+  const path = String(entity.baseEntityPath || entity.path || entity.name || '');
+  if (MTX_TOWN_PORTAL_RX.test(path) || path.includes('TownPortal')) return 'Town Portal';
+  if (ACT3_TIME_PORTAL_RX.test(path)) return 'Time Portal';
   const parts = path.split('/');
   const lastPart = parts[parts.length - 1] || 'Portal';
-  
-  let name = lastPart
-    .replace(/_/g, ' ')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .trim();
-  
-  if (path.includes('TownPortal')) {
-    name = 'Town Portal';
-  }
-  
+  const name = lastPart.replace(_RX_H0, ' ').replace(_RX_H1, '$1 $2').trim();
   return name || 'Portal';
 }
 
-/**
- * Search for portals near the player
- */
+const NON_PORTAL_ENTITY_TYPES = new Set([
+  'Monster',
+  'MonsterFriendly',
+  'Item',
+  'WorldItem',
+  'NPC',
+  'Npc',
+  'Player',
+  'Chest',
+]);
+const NON_CLICKABLE_PORTAL_PROP_RX =
+  /portal[\s_-]*(?:platform|blocker|marker|pad|pedestal|beam|ring|base|frame|decal|spawner|fx)/i;
+
+const ENCOUNTER_SPAWNER_PORTAL_RX =
+  /(?:breach|ritual|abyss|delirium|expedition|harvest|ultimatum)[\s_-]*portal|portal[\s_-]*ritual/i;
+
+export function isValidPortalEntity(entity) {
+  if (!entity) return false;
+  const eType = String(entity.entityType || '');
+  if (NON_PORTAL_ENTITY_TYPES.has(eType) || entity.entitySubtype === 'MonsterFriendly') return false;
+  if (entity.isTargetable === false || entity.hiddenFromPlayer === true || entity.meetsQuestState === false) {
+    return false;
+  }
+  if (
+    entity.reaction === 1 ||
+    entity.reaction === 2 ||
+    entity.isHostile === true ||
+    entity.isMinion === true ||
+    entity.isFriendly === true ||
+    entity.isAllied === true ||
+    entity.isMine === true ||
+    entity.isTotem === true ||
+    entity.isClone === true
+  ) {
+    return false;
+  }
+  if (isSekhemaPortalHazard(entity)) return false;
+
+  const path = String(entity.baseEntityPath || entity.path || entity.name || '').toLowerCase();
+  const renderName = String(entity.renderName || '').toLowerCase();
+  if (path.includes('/hazards/') || path.includes('\\hazards\\')) return false;
+  if (path.includes('/monsters/') || path.includes('\\monsters\\')) return false;
+  if (path.includes('/items/') || path.includes('\\items\\')) return false;
+  if (path.includes('waypoint') || renderName.includes('waypoint')) return false;
+  if (NON_CLICKABLE_PORTAL_PROP_RX.test(path) || NON_CLICKABLE_PORTAL_PROP_RX.test(renderName)) return false;
+  if (ENCOUNTER_SPAWNER_PORTAL_RX.test(path) || ENCOUNTER_SPAWNER_PORTAL_RX.test(renderName)) return false;
+
+  if (MTX_TOWN_PORTAL_RX.test(path) || ACT3_TIME_PORTAL_RX.test(path)) {
+    return !path.includes('portaleffect') && !_RX_H2.test(path);
+  }
+
+  if (eType === 'Effect' || path.includes('portaleffect') || path.includes('/effects/')) return false;
+
+  const hasPortalInPath = path.includes('portal');
+  const hasPortalInName = renderName.includes('portal');
+  return hasPortalInPath || hasPortalInName;
+}
+
 function searchForPortals() {
-  const player = poe2.getLocalPlayer();
-  if (!player) {
+  const api = POE2Cache.getRawPOE2();
+  const area = typeof POE2Cache.getAreaInfo === 'function' ? POE2Cache.getAreaInfo() : null;
+  if ((api && !isInGameMemorySafe(api)) || POE2Cache.inLoadingTransition || (area && area.isLoaded === false)) {
+    nearbyPortals = [];
+    return;
+  }
+  const player = POE2Cache.getLocalPlayer();
+  if (
+    !player ||
+    !Number.isFinite(player.gridX) ||
+    !Number.isFinite(player.gridY) ||
+    player.isAlive === false ||
+    player.isDead === true ||
+    (Number.isFinite(player.healthMax) &&
+      player.healthMax > 0 &&
+      Number.isFinite(player.healthCurrent) &&
+      player.healthCurrent <= 0)
+  ) {
     nearbyPortals = [];
     return;
   }
 
-  lastPlayerX = player.gridX;
-  lastPlayerY = player.gridY;
+  const entities =
+    POE2Cache.getEntities({
+      maxDistance: currentSettings.searchRadius,
+      lightweight: true,
+      includeTileEntities: true,
+      nameContains: 'Portal',
+    }) || [];
 
-  // Use lightweight mode - we only need entity names and positions for portal detection
-  const entities = poe2.getEntities({ maxDistance: currentSettings.searchRadius, lightweight: true });
-  
-  nearbyPortals = [];
-  
-  for (const entity of entities) {
-    const path = (entity.name || '').toLowerCase();
-    const renderName = (entity.renderName || '').toLowerCase();
-    
-    const hasPortalInPath = path.includes('portal');
-    const hasPortalInName = renderName.includes('portal');
-    const isWaypoint = path.includes('waypoint');
-    const isPortal = (hasPortalInPath || hasPortalInName) && !isWaypoint;
-    
-    if (isPortal) {
-      const dx = entity.gridX - player.gridX;
-      const dy = entity.gridY - player.gridY;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      
-      nearbyPortals.push({
-        id: entity.id,
-        name: getPortalDisplayName(entity),
-        path: entity.name,
-        distance: distance,
-        gridX: entity.gridX,
-        gridY: entity.gridY,
-        worldX: entity.worldX,
-        worldY: entity.worldY,
-        worldZ: entity.worldZ
-      });
+  const found = [];
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    if (!entity || !isValidServerEntityId(entity.id)) continue;
+    if (!Number.isFinite(entity.gridX) || !Number.isFinite(entity.gridY)) continue;
+    if (entity.isTargetable !== true) continue;
+    if (!isValidPortalEntity(entity)) continue;
+
+    const dx = entity.gridX - player.gridX;
+    const dy = entity.gridY - player.gridY;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (!Number.isFinite(distance) || distance < 0 || distance > currentSettings.searchRadius) continue;
+
+    found.push({
+      id: entity.id,
+      name: getPortalDisplayName(entity),
+      path: entity.baseEntityPath || entity.path || entity.name || '',
+      distance,
+      gridX: entity.gridX,
+      gridY: entity.gridY,
+      worldX: entity.worldX,
+      worldY: entity.worldY,
+      worldZ: entity.worldZ,
+    });
+  }
+
+  found.sort((a, b) => a.distance - b.distance);
+  nearbyPortals = found;
+}
+
+function snapPortalToWalkable(api, px, py, tx, ty) {
+  if (typeof POE2Cache.snapToWalkableTowardPlayer === 'function') {
+    return POE2Cache.snapToWalkableTowardPlayer(px, py, tx, ty, 3);
+  }
+  if (!api || typeof api.isWalkable !== 'function') {
+    return { x: tx, y: ty };
+  }
+  const walkProbe = (gx, gy) =>
+    typeof POE2Cache.isWalkableCached === 'function'
+      ? Boolean(POE2Cache.isWalkableCached(gx, gy, api))
+      : Boolean(api.isWalkable(gx, gy));
+  if (walkProbe(tx, ty)) {
+    return { x: tx, y: ty };
+  }
+  for (let r = 1; r <= 3; r++) {
+    let best = null;
+    let bestDistSq = Infinity;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const nx = tx + dx;
+        const ny = ty + dy;
+        if (!walkProbe(nx, ny)) continue;
+        const dpx = nx - px;
+        const dpy = ny - py;
+        const distSq = dpx * dpx + dpy * dpy;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = { x: nx, y: ny };
+        }
+      }
     }
+    if (best) return best;
   }
-  
-  nearbyPortals.sort((a, b) => a.distance - b.distance);
+  return null;
 }
 
-/**
- * Send the portal interaction packet
- */
-function takePortal(portalId, gridX, gridY) {
-  // 050b SUBPATCH: interact opcode 0x90 -> 0xA3, full 4-byte BE entity id, and the target's
-  // INTEGER grid (BE u32) appended. Matches the captured interact packet.
-  const safeId = portalId >>> 0;
-  const bytes = [
-    0x01, 0xB7, 0x01, 0x20, 0x00, 0xC2, 0x66, 0x04, 0x00, 0xFF, 0x08,
-    (safeId >>> 24) & 0xFF, (safeId >>> 16) & 0xFF, (safeId >>> 8) & 0xFF, safeId & 0xFF
-  ];
-  if (gridX !== undefined && gridX !== null && gridY !== undefined && gridY !== null) {
-    const gx = Math.floor(gridX), gy = Math.floor(gridY);
-    bytes.push((gx >>> 24) & 0xFF, (gx >>> 16) & 0xFF, (gx >>> 8) & 0xFF, gx & 0xFF);
-    bytes.push((gy >>> 24) & 0xFF, (gy >>> 16) & 0xFF, (gy >>> 8) & 0xFF, gy & 0xFF);
+function hasPortalLineOfSight(gridX, gridY) {
+  const api = POE2Cache.getRawPOE2();
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.gridX) || !Number.isFinite(player.gridY)) {
+    return true;
   }
-  const packet = new Uint8Array(bytes);
-  
-  const hexStr = Array.from(packet).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
-  console.log(`[PortalTaker] Sending packet for ID ${portalId}: ${hexStr}`);
-  
-  const success = poe2.sendPacket(packet);
-  if (success) {
-    console.log('[PortalTaker] Packet sent successfully');
-  } else {
-    console.log('[PortalTaker] Failed to send packet');
+  const dist = Math.hypot(gridX - player.gridX, gridY - player.gridY);
+  if (dist <= CLOSE_LOS_EXEMPT_U) return true;
+
+  if (typeof api?.isWithinLineOfSight !== 'function' && typeof api?.isWalkable !== 'function') {
+    return true;
   }
-  
-  return success;
+
+  try {
+    const px = Math.floor(player.gridX);
+    const py = Math.floor(player.gridY);
+    const tx = Math.floor(gridX);
+    const ty = Math.floor(gridY);
+    const snap = snapPortalToWalkable(api, px, py, tx, ty);
+    if (!snap) return false;
+    if (typeof api?.isWithinLineOfSight === 'function') {
+      const maxRange = Math.max(dist + 15, (Number(currentSettings.searchRadius) || 50) + 15);
+      return !!api.isWithinLineOfSight(px, py, snap.x, snap.y, maxRange);
+    }
+    return true;
+  } catch (_) {
+    return true;
+  }
 }
 
-/**
- * Take the nearest portal
- */
-function takeNearestPortal() {
-  if (nearbyPortals.length > 0) {
-    console.log(`[PortalTaker] Taking nearest portal: ${nearbyPortals[0].name} (ID: ${nearbyPortals[0].id})`);
-    return takePortal(nearbyPortals[0].id, nearbyPortals[0].gridX, nearbyPortals[0].gridY);
+const _ptChanScratch = {};
+
+export function isPlayerCastingPortal(api, player) {
+  if (!player || typeof player !== 'object') return false;
+  const actName = `${player.actionSkillName || ''} ${player.currentActionName || ''} ${player.animationName || ''}`;
+  const isPortalAct = _RX_H3.test(actName);
+  if (isPortalAct && (player.hasActiveAction === true || player.isAnimationPlaying === true)) {
+    return true;
   }
-  console.log('[PortalTaker] No nearby portals found');
+  if (api && isUserPtr(player.actorComponentPtr)) {
+    try {
+      const ch = readActorChannelState(api, player.actorComponentPtr, _ptChanScratch);
+      if (ch && ch.isUsingAbility && isPortalAct) {
+        return true;
+      }
+    } catch (_) {}
+  }
   return false;
 }
 
-function colorToU32(r, g, b, a) {
-  return ((a * 255) << 24) | ((b * 255) << 16) | ((g * 255) << 8) | (r * 255);
+function takePortal(portalId, gridX, gridY, portalName = '') {
+  if (!isValidServerEntityId(portalId) || !Number.isFinite(Number(gridX)) || !Number.isFinite(Number(gridY))) {
+    return false;
+  }
+
+  const api = POE2Cache.getRawPOE2();
+  const area = typeof POE2Cache.getAreaInfo === 'function' ? POE2Cache.getAreaInfo() : null;
+  if ((api && !isInGameMemorySafe(api)) || POE2Cache.inLoadingTransition || (area && area.isLoaded === false)) {
+    return false;
+  }
+
+  const player = POE2Cache.getLocalPlayer();
+  if (
+    !player ||
+    player.isAlive === false ||
+    player.isDead === true ||
+    (Number.isFinite(player.healthMax) &&
+      player.healthMax > 0 &&
+      Number.isFinite(player.healthCurrent) &&
+      player.healthCurrent <= 0)
+  ) {
+    return false;
+  }
+
+  if (isPlayerCastingPortal(api, player)) {
+    return false;
+  }
+
+  if (hasCursorItem()) {
+    pushToast('Portal Taker', 'Cannot take portal while holding an item on cursor', 'warn', 2.0);
+    return false;
+  }
+
+  const now = Date.now();
+  if (now - lastPortalTakeAt < PORTAL_CLICK_COOLDOWN_MS) {
+    return false;
+  }
+
+  if (POE2Cache.isActionBusy?.(PLUGIN_NAME)) {
+    return false;
+  }
+  if (MB && typeof MB.avail === 'function' && !MB.avail(PLUGIN_NAME, 2)) {
+    return false;
+  }
+
+  if (!hasPortalLineOfSight(Number(gridX), Number(gridY))) {
+    pushToast('Portal Taker', 'Portal blocked by terrain / Line of Sight', 'warn', 2.2);
+    return false;
+  }
+
+  const pkt = buildInteractPacket(portalId, Math.round(Number(gridX)), Math.round(Number(gridY)));
+  if (!pkt) return false;
+
+  const timing = computePortalTakeTiming(
+    Math.hypot(Number(gridX) - Number(player.gridX), Number(gridY) - Number(player.gridY))
+  );
+  if (
+    typeof POE2Cache.claimInteraction === 'function' &&
+    !POE2Cache.claimInteraction(PLUGIN_NAME, portalId, timing.claimMs)
+  ) {
+    return false;
+  }
+  if (
+    typeof POE2Cache.requestMovementLock === 'function' &&
+    !POE2Cache.requestMovementLock(PLUGIN_NAME, timing.lockMs)
+  ) {
+    POE2Cache.releaseInteraction(PLUGIN_NAME);
+    return false;
+  }
+
+  const ok = sendPacketSafe(api, pkt);
+  if (ok) {
+    lastPortalTakeAt = now;
+    _pendingPortalTake = {
+      at: now,
+      gridX: Number(player.gridX),
+      gridY: Number(player.gridY),
+      areaChangeCount: typeof POE2Cache.getAreaChangeCount === 'function' ? POE2Cache.getAreaChangeCount() : 0,
+      expireMs: timing.pendingMs,
+    };
+    _lastPortalTakeResult = { status: 'pending', at: now };
+    const label = portalName || `Portal #${portalId >>> 0}`;
+    pushToast('Portal Taker', `Taking ${label}`, 'gold', 2.5);
+    console.log(`[PortalTaker] Taking portal ID ${portalId >>> 0} at (${Math.floor(gridX)}, ${Math.floor(gridY)})`);
+  } else {
+    releasePortalLocks();
+    pushToast('Portal Taker', 'Failed to send portal interact packet', 'err', 2.5);
+    console.log('[PortalTaker] Failed to send portal interact packet');
+  }
+  return ok;
 }
 
-/**
- * Check hotkey (runs always)
- */
+function takeNearestPortal() {
+  if (nearbyPortals.length === 0) return false;
+  for (let i = 0; i < nearbyPortals.length; i++) {
+    const p = nearbyPortals[i];
+    if (!p) continue;
+    if (hasPortalLineOfSight(Number(p.gridX), Number(p.gridY))) {
+      return takePortal(p.id, p.gridX, p.gridY, p.name);
+    }
+  }
+  const first = nearbyPortals[0];
+  return first ? takePortal(first.id, first.gridX, first.gridY, first.name) : false;
+}
+
 function checkHotkey() {
-  if (!currentSettings.hotkeyEnabled || currentSettings.hotkeyKey === 0) return;
-  
-  // Check modifier keys
-  const ctrlDown = ImGui.isKeyDown(ImGui.Key.LeftCtrl) || ImGui.isKeyDown(ImGui.Key.RightCtrl);
-  const shiftDown = ImGui.isKeyDown(ImGui.Key.LeftShift) || ImGui.isKeyDown(ImGui.Key.RightShift);
-  const altDown = ImGui.isKeyDown(ImGui.Key.LeftAlt) || ImGui.isKeyDown(ImGui.Key.RightAlt);
-  
-  const ctrlOk = !currentSettings.hotkeyCtrl || ctrlDown;
-  const shiftOk = !currentSettings.hotkeyShift || shiftDown;
-  const altOk = !currentSettings.hotkeyAlt || altDown;
-  
-  if (ctrlOk && shiftOk && altOk && ImGui.isKeyPressed(currentSettings.hotkeyKey, false)) {
+  if (!currentSettings.enabled || !currentSettings.hotkeyEnabled || !currentSettings.hotkeyKey) return;
+  if (hotkeyBinding.listening) return;
+  if (typeof ImGui?.isKeyDown !== 'function' || typeof ImGui?.isKeyPressed !== 'function') return;
+
+  const io = typeof ImGui !== 'undefined' ? ImGui.io : null;
+  if (io && io.wantCaptureKeyboard) return;
+
+  const KeyEnum = ImGui.Key;
+  if (!KeyEnum) return;
+  const ctrlDown = !!(
+    (KeyEnum.LeftCtrl !== undefined && ImGui.isKeyDown(KeyEnum.LeftCtrl)) ||
+    (KeyEnum.RightCtrl !== undefined && ImGui.isKeyDown(KeyEnum.RightCtrl))
+  );
+  const shiftDown = !!(
+    (KeyEnum.LeftShift !== undefined && ImGui.isKeyDown(KeyEnum.LeftShift)) ||
+    (KeyEnum.RightShift !== undefined && ImGui.isKeyDown(KeyEnum.RightShift))
+  );
+  const altDown = !!(
+    (KeyEnum.LeftAlt !== undefined && ImGui.isKeyDown(KeyEnum.LeftAlt)) ||
+    (KeyEnum.RightAlt !== undefined && ImGui.isKeyDown(KeyEnum.RightAlt))
+  );
+
+  const ctrlOk = !!currentSettings.hotkeyCtrl === ctrlDown;
+  const shiftOk = !!currentSettings.hotkeyShift === shiftDown;
+  const altOk = !!currentSettings.hotkeyAlt === altDown;
+
+  if (
+    ctrlOk &&
+    shiftOk &&
+    altOk &&
+    ImGui.isKeyPressed(currentSettings.hotkeyKey, false) &&
+    !isGameChatInputActive(POE2Cache.getRawPOE2?.())
+  ) {
+    searchForPortals();
+    lastSearchTime = Date.now();
     takeNearestPortal();
   }
 }
 
-/**
- * Draw the portal button (always visible, ignores F12)
- */
-function drawPortalButton() {
-  if (nearbyPortals.length === 0) return;
-  if (!currentSettings.autoShowOnPortal) return;
-  
-  const portal = nearbyPortals[0];
-  const opacity = currentSettings.buttonOpacity;
-  
-  // Window flags
-  let flags = ImGui.WindowFlags.NoTitleBar | 
-              ImGui.WindowFlags.NoScrollbar | 
-              ImGui.WindowFlags.NoCollapse |
-              ImGui.WindowFlags.NoResize;
-  
-  // Only use NoBackground and NoMove when locked
-  if (currentSettings.buttonLocked) {
-    flags |= ImGui.WindowFlags.NoMove | ImGui.WindowFlags.NoBackground | ImGui.WindowFlags.AlwaysAutoResize;
+function runTickWork() {
+  ensureAreaChangeSubscription();
+  const now = Date.now();
+  const frame = POE2Cache.getFrameNumber();
+  if ((frame > 0 && frame === lastTickFrame) || (frame === 0 && lastTickFrame === 0 && now - lastTickAt < 8)) {
+    return;
   }
-  
-  ImGui.setNextWindowPos({ x: currentSettings.buttonX, y: currentSettings.buttonY }, ImGui.Cond.FirstUseEver);
-  
-  // When unlocked, set a minimum size so there's space to drag
-  if (!currentSettings.buttonLocked) {
-    ImGui.setNextWindowSize({ x: 200, y: 50 }, ImGui.Cond.Always);
-  }
-  
-  // Style the window - add visible background when unlocked for dragging
-  if (!currentSettings.buttonLocked) {
-    // Visible dark background with bright border when moveable
-    ImGui.pushStyleColor(ImGui.Col.WindowBg, colorToU32(0.12, 0.12, 0.18, 0.95));
-    ImGui.pushStyleColor(ImGui.Col.Border, colorToU32(0.4, 0.6, 1.0, 0.9));
-    ImGui.pushStyleVar(ImGui.StyleVar.WindowPadding, { x: 10, y: 8 });
-    ImGui.pushStyleVar(ImGui.StyleVar.WindowBorderSize, 2);
-    ImGui.pushStyleVar(ImGui.StyleVar.FramePadding, { x: 8, y: 4 });
-  } else {
-    // Remove all padding/borders when locked
-    ImGui.pushStyleVar(ImGui.StyleVar.WindowPadding, { x: 0, y: 0 });
-    ImGui.pushStyleVar(ImGui.StyleVar.WindowBorderSize, 0);
-    ImGui.pushStyleVar(ImGui.StyleVar.FramePadding, { x: 8, y: 4 });
-  }
-  
-  const openVar = new ImGui.MutableVariable(true);
-  if (ImGui.begin('##PortalButton', openVar, flags)) {
-    // Save position if moved
-    if (!currentSettings.buttonLocked) {
-      const pos = ImGui.getWindowPos();
-      if (pos.x !== currentSettings.buttonX || pos.y !== currentSettings.buttonY) {
-        currentSettings.buttonX = pos.x;
-        currentSettings.buttonY = pos.y;
-        saveSettings();
-      }
-      
-      // Show drag hint when unlocked
-      ImGui.textColored({ x: 0.6, y: 0.7, z: 0.9, w: 0.8 }, ':: Drag to move ::');
-    }
-    
-    // Button with user-configured opacity
-    ImGui.pushStyleColor(ImGui.Col.Button, colorToU32(0.1, 0.4, 0.8, opacity));
-    ImGui.pushStyleColor(ImGui.Col.ButtonHovered, colorToU32(0.2, 0.5, 0.95, Math.min(opacity + 0.4, 1.0)));
-    ImGui.pushStyleColor(ImGui.Col.ButtonActive, colorToU32(0.05, 0.3, 0.7, Math.min(opacity + 0.6, 1.0)));
-    ImGui.pushStyleColor(ImGui.Col.Text, colorToU32(1.0, 1.0, 1.0, Math.min(opacity * 2 + 0.3, 1.0)));
-    
-    const buttonText = `Take: ${portal.name}`;
-    if (ImGui.button(buttonText)) {
-      takePortal(portal.id, portal.gridX, portal.gridY);
-    }
-    
-    ImGui.popStyleColor(4);
-    
-    if (ImGui.isItemHovered()) {
-      const hotkeyText = currentSettings.hotkeyEnabled ? `\nHotkey: ${getHotkeyDisplayString()}` : '';
-      ImGui.setTooltip(`Distance: ${portal.distance.toFixed(1)}\nID: ${portal.id}${hotkeyText}`);
-    }
-  }
-  ImGui.end();
-  
-  // Pop styles (3 vars always, plus 2 colors when unlocked)
-  ImGui.popStyleVar(3);
-  if (!currentSettings.buttonLocked) {
-    ImGui.popStyleColor(2);
-  }
-}
+  lastTickFrame = frame;
+  lastTickAt = now;
 
-/**
- * Draw the settings window (respects F12)
- */
-function drawSettingsWindow() {
-  if (!currentSettings.showSettingsWindow) return;
-  if (!Plugins.isUiVisible()) return;
-  
-  ImGui.setNextWindowPos({ x: currentSettings.settingsWindowX, y: currentSettings.settingsWindowY }, ImGui.Cond.FirstUseEver);
-  ImGui.setNextWindowSize({ x: 320, y: 400 }, ImGui.Cond.FirstUseEver);
-  ImGui.setNextWindowCollapsed(currentSettings.settingsWindowCollapsed, ImGui.Cond.Once);
-  
-  const openVar = new ImGui.MutableVariable(currentSettings.showSettingsWindow);
-  if (ImGui.begin('Portal Taker Settings', openVar)) {
-    // Track collapsed state change (window is expanded)
-    if (currentSettings.settingsWindowCollapsed) {
-      currentSettings.settingsWindowCollapsed = false;
-      saveSettings();
-    }
-    const pos = ImGui.getWindowPos();
-    if (pos.x !== currentSettings.settingsWindowX || pos.y !== currentSettings.settingsWindowY) {
-      currentSettings.settingsWindowX = pos.x;
-      currentSettings.settingsWindowY = pos.y;
-      saveSettings();
-    }
-    
-    // Enable/Disable
-    const enabledVar = new ImGui.MutableVariable(currentSettings.enabled);
-    if (ImGui.checkbox('Enabled', enabledVar)) {
-      currentSettings.enabled = enabledVar.value;
-      saveSettings();
-    }
-    
-    ImGui.separator();
-    ImGui.text('Detection');
-    
-    const radiusVar = new ImGui.MutableVariable(currentSettings.searchRadius);
-    ImGui.setNextItemWidth(150);
-    if (ImGui.sliderInt('Search Radius', radiusVar, 20, 100)) {
-      currentSettings.searchRadius = radiusVar.value;
-      saveSettings();
-    }
-    
-    const autoShowVar = new ImGui.MutableVariable(currentSettings.autoShowOnPortal);
-    if (ImGui.checkbox('Show button when portal nearby', autoShowVar)) {
-      currentSettings.autoShowOnPortal = autoShowVar.value;
-      saveSettings();
-    }
-    
-    ImGui.separator();
-    ImGui.text('Button');
-    
-    const opacityVar = new ImGui.MutableVariable(currentSettings.buttonOpacity);
-    ImGui.setNextItemWidth(150);
-    if (ImGui.sliderFloat('Opacity', opacityVar, 0.1, 1.0)) {
-      currentSettings.buttonOpacity = opacityVar.value;
-      saveSettings();
-    }
-    
-    const lockedVar = new ImGui.MutableVariable(currentSettings.buttonLocked);
-    if (ImGui.checkbox('Lock button position', lockedVar)) {
-      currentSettings.buttonLocked = lockedVar.value;
-      saveSettings();
-    }
-    
-    ImGui.separator();
-    ImGui.text('Hotkey');
-    
-    const hotkeyEnabledVar = new ImGui.MutableVariable(currentSettings.hotkeyEnabled);
-    if (ImGui.checkbox('Enable hotkey', hotkeyEnabledVar)) {
-      currentSettings.hotkeyEnabled = hotkeyEnabledVar.value;
-      saveSettings();
-    }
-    
-    if (currentSettings.hotkeyEnabled) {
-      ImGui.text(`Current: ${getHotkeyDisplayString()}`);
-      
-      if (waitingForHotkey) {
-        ImGui.pushStyleColor(ImGui.Col.Button, colorToU32(0.8, 0.6, 0.0, 1.0));
-        ImGui.button("Press any key...", {x: 150, y: 0});
-        ImGui.popStyleColor();
-        
-        // Check current modifier states
-        const ctrlDown = ImGui.isKeyDown(ImGui.Key.LeftCtrl) || ImGui.isKeyDown(ImGui.Key.RightCtrl);
-        const shiftDown = ImGui.isKeyDown(ImGui.Key.LeftShift) || ImGui.isKeyDown(ImGui.Key.RightShift);
-        const altDown = ImGui.isKeyDown(ImGui.Key.LeftAlt) || ImGui.isKeyDown(ImGui.Key.RightAlt);
-        
-        // Capture next key press (skip modifier keys)
-        for (let key = 512; key < 660; key++) {
-          if (key === ImGui.Key.LeftCtrl || key === ImGui.Key.RightCtrl ||
-              key === ImGui.Key.LeftShift || key === ImGui.Key.RightShift ||
-              key === ImGui.Key.LeftAlt || key === ImGui.Key.RightAlt ||
-              key === ImGui.Key.LeftSuper || key === ImGui.Key.RightSuper) {
-            continue;
-          }
-          
-          if (ImGui.isKeyPressed(key, false)) {
-            currentSettings.hotkeyKey = key;
-            currentSettings.hotkeyCtrl = ctrlDown;
-            currentSettings.hotkeyShift = shiftDown;
-            currentSettings.hotkeyAlt = altDown;
-            waitingForHotkey = false;
-            saveSettings();
-            break;
-          }
-        }
-        
-        if (ImGui.isKeyPressed(ImGui.Key.Escape, false)) {
-          waitingForHotkey = false;
-        }
-        
-        ImGui.sameLine();
-        if (ImGui.button("Cancel", {x: 60, y: 0})) {
-          waitingForHotkey = false;
-        }
-      } else {
-        if (ImGui.button("Bind Key", {x: 80, y: 0})) {
-          waitingForHotkey = true;
-        }
-        ImGui.sameLine();
-        if (ImGui.button("Clear", {x: 60, y: 0})) {
-          currentSettings.hotkeyKey = 0;
-          currentSettings.hotkeyCtrl = false;
-          currentSettings.hotkeyShift = false;
-          currentSettings.hotkeyAlt = false;
-          saveSettings();
-        }
-      }
-    }
-    
-    ImGui.separator();
-    
-    // Status
-    if (nearbyPortals.length > 0) {
-      ImGui.textColored({ x: 0.3, y: 1.0, z: 0.3, w: 1.0 }, `Portals found: ${nearbyPortals.length}`);
-      for (const p of nearbyPortals) {
-        ImGui.text(`  - ${p.name} (${p.distance.toFixed(0)} units)`);
-      }
-    } else {
-      ImGui.textColored({ x: 0.7, y: 0.7, z: 0.7, w: 1.0 }, 'No portals nearby');
-    }
-    
-    ImGui.separator();
-    
-    if (nearbyPortals.length > 0) {
-      if (ImGui.button('Take Nearest Portal', { x: -1, y: 30 })) {
-        takeNearestPortal();
-      }
-    }
-  } else {
-    // Window is collapsed (begin returned false but window is still "shown")
-    if (!currentSettings.settingsWindowCollapsed) {
-      currentSettings.settingsWindowCollapsed = true;
-      saveSettings();
-    }
-  }
-  ImGui.end();
-  
-  if (!openVar.value) {
-    currentSettings.showSettingsWindow = false;
-    saveSettings();
-  }
-}
-
-/**
- * Plugin draw callback
- */
-function onDraw() {
-  checkHotkey();
-  
-  if (poe2.getGameStateIndex() !== 4) {
+  const api = POE2Cache.getRawPOE2();
+  const area = typeof POE2Cache.getAreaInfo === 'function' ? POE2Cache.getAreaInfo() : null;
+  if ((api && !isInGameMemorySafe(api)) || POE2Cache.inLoadingTransition || (area && area.isLoaded === false)) {
     nearbyPortals = [];
     return;
   }
-  
-  // Load settings once when we first enter the game with a valid player
-  if (!settingsLoaded) {
-    loadSettings();
+
+  loadSettings();
+  checkHotkey();
+
+  if (!currentSettings.enabled) {
+    nearbyPortals = [];
+    return;
   }
 
-  const now = Date.now();
-  if (now - lastSearchTime > searchIntervalMs) {
+  if (now - lastSearchTime >= SEARCH_INTERVAL_MS) {
     searchForPortals();
     lastSearchTime = now;
   }
 
-  // Portal button ALWAYS shows (ignores F12)
+  if (_pendingPortalTake) {
+    const curPlayer = POE2Cache.getLocalPlayer();
+    if (now - _pendingPortalTake.at > (_pendingPortalTake.expireMs || 4000)) {
+      _pendingPortalTake = null;
+      _lastPortalTakeResult = { status: 'timeout', at: now };
+      releasePortalLocks(false);
+    } else if (curPlayer && confirmSameAreaPortalMove(_pendingPortalTake, curPlayer)) {
+      _pendingPortalTake = null;
+      _lastPortalTakeResult = { status: 'ok-same-area', at: now };
+      releasePortalLocks(false);
+    }
+  }
+}
+
+function drawPortalButton() {
+  const api = POE2Cache.getRawPOE2();
+  const area = typeof POE2Cache.getAreaInfo === 'function' ? POE2Cache.getAreaInfo() : null;
+  if (
+    !currentSettings.enabled ||
+    !currentSettings.autoShowOnPortal ||
+    nearbyPortals.length === 0 ||
+    POE2Cache.inLoadingTransition ||
+    (api && !isInGameMemorySafe(api)) ||
+    (area && area.isLoaded === false)
+  ) {
+    return;
+  }
+
+  const portal = nearbyPortals[0];
+  const opacity = Math.max(0.15, Math.min(1.0, Number(currentSettings.buttonOpacity) || 0.78));
+
+  let flags =
+    (ImGui.WindowFlags?.NoTitleBar ?? 1) |
+    (ImGui.WindowFlags?.NoScrollbar ?? 8) |
+    (ImGui.WindowFlags?.NoCollapse ?? 32) |
+    (ImGui.WindowFlags?.NoResize ?? 2) |
+    (ImGui.WindowFlags?.AlwaysAutoResize ?? 64) |
+    (ImGui.WindowFlags?.NoBackground ?? 128);
+
+  if (currentSettings.buttonLocked) {
+    flags |= ImGui.WindowFlags?.NoMove ?? 4;
+  }
+
+  const chipPos = clampToViewport(currentSettings.buttonX, currentSettings.buttonY, 220, 44);
+  const posCond = applyChipPosOnce ? (ImGui.Cond?.Always ?? 1) : (ImGui.Cond?.FirstUseEver ?? 4);
+  ImGui.setNextWindowPos(chipPos, posCond);
+
+  withTheme(ImGui, () => {
+    let pushedVars = 0;
+    try {
+      ImGui.pushStyleVar(ImGui.StyleVar.WindowPadding, { x: 11, y: 8 });
+      pushedVars++;
+      ImGui.pushStyleVar(ImGui.StyleVar.WindowBorderSize, 0);
+      pushedVars++;
+      ImGui.pushStyleVar(ImGui.StyleVar.FramePadding, { x: 10, y: 5 });
+      pushedVars++;
+
+      const mvButtonOpen = getCachedMV(ImGui, 'pt_btn_open', true);
+      withWindow(ImGui, '##PortalChip', mvButtonOpen, flags, () => {
+        const winPos = typeof ImGui.getWindowPos === 'function' ? ImGui.getWindowPos() : null;
+        const winSz = typeof ImGui.getWindowSize === 'function' ? ImGui.getWindowSize() : null;
+        const leftDown = typeof ImGui.isMouseDown === 'function' ? ImGui.isMouseDown(MOUSE_BTN_LEFT) : false;
+
+        if (applyChipPosOnce) {
+          applyChipPosOnce = false;
+        } else if (
+          !currentSettings.buttonLocked &&
+          winPos &&
+          (Math.abs(winPos.x - currentSettings.buttonX) > 0.5 || Math.abs(winPos.y - currentSettings.buttonY) > 0.5)
+        ) {
+          currentSettings.buttonX = Math.round(winPos.x);
+          currentSettings.buttonY = Math.round(winPos.y);
+          chipPosDirty = true;
+        }
+        if (chipPosDirty && !leftDown) {
+          chipPosDirty = false;
+          saveSettings();
+        }
+
+        const dl = typeof ImGui.getWindowDrawList === 'function' ? ImGui.getWindowDrawList() : null;
+        if (dl && winPos && winSz && typeof dl.addRectFilled === 'function') {
+          const bgAlpha = currentSettings.buttonLocked ? Math.max(0.38, opacity * 0.92) : 0.95;
+          const p0 = { x: winPos.x, y: winPos.y };
+          const p1 = { x: winPos.x + winSz.x, y: winPos.y + winSz.y };
+          const obs = PALETTE.bgObsidian;
+          const gold = PALETTE.gold;
+
+          dl.addRectFilled(p0, p1, colorToU32(obs[0], obs[1], obs[2], bgAlpha), 9);
+          if (typeof dl.addRectFilledMultiColor === 'function') {
+            const sheenL = colorToU32(gold[0], gold[1], gold[2], 0.14 * opacity);
+            const sheenR = colorToU32(gold[0], gold[1], gold[2], 0.0);
+            dl.addRectFilledMultiColor(
+              { x: p0.x + 2, y: p0.y + 2 },
+              { x: p1.x - 2, y: p1.y - 2 },
+              sheenL,
+              sheenR,
+              sheenR,
+              sheenL
+            );
+          }
+          if (typeof dl.addRect === 'function') {
+            dl.addRect(
+              p0,
+              p1,
+              colorToU32(gold[0], gold[1], gold[2], currentSettings.buttonLocked ? 0.5 * opacity : 0.88),
+              9,
+              0,
+              1.3
+            );
+          }
+          dl.addRectFilled(
+            { x: winPos.x + 1, y: winPos.y + 4 },
+            { x: winPos.x + 4, y: winPos.y + winSz.y - 4 },
+            colorToU32(gold[0], gold[1], gold[2], 0.96),
+            2
+          );
+        }
+
+        if (!currentSettings.buttonLocked) {
+          ImGui.textColored(PALETTE.gold, ':: Drag Portal Chip (Right-Click Settings) ::');
+        }
+
+        let rightClickedToggle = false;
+        const hk = currentSettings.hotkeyEnabled ? `\nHotkey: ${getHotkeyDisplayString()}` : '';
+        const chipTooltip = `Portal: ${portal.name}\nDistance: ${portal.distance.toFixed(1)}u\nID: ${portal.id >>> 0}${hk}\nRight-click: Toggle Settings`;
+        const label = `Take: ${rawDrawText(portal.name)}###pt_take_btn`;
+        if (
+          uiButton(ImGui, label, {
+            variant: 'gold',
+            tone: 'gold',
+            icon: 'portal',
+            badge: `${portal.distance.toFixed(0)}u`,
+            height: 24,
+            tooltip: chipTooltip,
+          })
+        ) {
+          takePortal(portal.id, portal.gridX, portal.gridY, portal.name);
+        }
+        if (typeof ImGui.isItemClicked === 'function' && ImGui.isItemClicked(MOUSE_BTN_RIGHT)) {
+          rightClickedToggle = true;
+        }
+
+        let badgeHovered = false;
+        if (currentSettings.hotkeyEnabled && currentSettings.hotkeyKey) {
+          ImGui.sameLine();
+          keyBadge(ImGui, getHotkeyDisplayString(), 'gold');
+          badgeHovered = typeof ImGui.isItemHovered === 'function' && ImGui.isItemHovered();
+          if (
+            !rightClickedToggle &&
+            typeof ImGui.isItemClicked === 'function' &&
+            ImGui.isItemClicked(MOUSE_BTN_RIGHT)
+          ) {
+            rightClickedToggle = true;
+          }
+        }
+
+        if (
+          !rightClickedToggle &&
+          typeof ImGui.isWindowHovered === 'function' &&
+          ImGui.isWindowHovered() &&
+          typeof ImGui.isMouseClicked === 'function' &&
+          ImGui.isMouseClicked(MOUSE_BTN_RIGHT)
+        ) {
+          rightClickedToggle = true;
+        }
+
+        if (rightClickedToggle) {
+          toggleSettingsWindow();
+        }
+
+        if (badgeHovered) {
+          ImGui.setTooltip(escImGui(chipTooltip));
+        }
+      });
+    } finally {
+      if (pushedVars > 0) ImGui.popStyleVar(pushedVars);
+    }
+  });
+}
+
+function drawSettingsWindow() {
+  const isDocked = typeof Plugins?.isDocked === 'function' && Plugins.isDocked(PLUGIN_NAME);
+  const isHosted = isDocked || isEmbeddedWindowMode();
+  const uiVisible =
+    typeof Plugins === 'undefined' || typeof Plugins.isUiVisible !== 'function' || Plugins.isUiVisible();
+  if ((!currentSettings.showSettingsWindow && !isHosted) || !uiVisible) {
+    hotkeyBinding.listening = false;
+    return;
+  }
+
+  if (!POE2Cache.inLoadingTransition) {
+    loadSettings();
+  }
+  ensureDefaultHotkey();
+
+  withTheme(ImGui, () => {
+    const layoutCond = applySettingsLayoutOnce ? (ImGui.Cond?.Always ?? 1) : (ImGui.Cond?.FirstUseEver ?? 4);
+    const winPosClamped = clampToViewport(currentSettings.settingsWindowX, currentSettings.settingsWindowY, 400, 540);
+    setStandaloneWindowHints(ImGui, {
+      pos: winPosClamped,
+      posCond: layoutCond,
+      size: { x: 400, y: 540 },
+      sizeCond: ImGui.Cond?.FirstUseEver ?? 4,
+      collapsed: !isHosted ? !!currentSettings.settingsWindowCollapsed : null,
+      collapseCond: layoutCond,
+    });
+
+    const mvSettingsOpen = getCachedMV(ImGui, 'pt_settings_open', currentSettings.showSettingsWindow || isHosted);
+    const mvEnabled = getCachedMV(ImGui, 'pt_enabled', !!currentSettings.enabled);
+    const mvSearchRadius = getCachedMV(
+      ImGui,
+      'pt_search_radius',
+      currentSettings.searchRadius ?? DEFAULT_SETTINGS.searchRadius
+    );
+    const mvAutoShow = getCachedMV(ImGui, 'pt_auto_show', currentSettings.autoShowOnPortal !== false);
+    const mvButtonOpacity = getCachedMV(
+      ImGui,
+      'pt_btn_opacity',
+      currentSettings.buttonOpacity ?? DEFAULT_SETTINGS.buttonOpacity
+    );
+    const mvButtonLocked = getCachedMV(ImGui, 'pt_btn_locked', !!currentSettings.buttonLocked);
+    const mvHotkeyEnabled = getCachedMV(ImGui, 'pt_hk_enabled', currentSettings.hotkeyEnabled !== false);
+    const appliedLayoutThisFrame = applySettingsLayoutOnce;
+
+    const expanded = withWindow(
+      ImGui,
+      'Portal Taker##PortalTakerWin',
+      isHosted ? null : mvSettingsOpen,
+      ImGui.WindowFlags?.None ?? 0,
+      () => {
+        if (!appliedLayoutThisFrame && currentSettings.settingsWindowCollapsed) {
+          currentSettings.settingsWindowCollapsed = false;
+          saveSettings();
+        }
+        if (!isHosted && !appliedLayoutThisFrame) {
+          const pos = typeof ImGui.getWindowPos === 'function' ? ImGui.getWindowPos() : null;
+          const leftDown = typeof ImGui.isMouseDown === 'function' ? ImGui.isMouseDown(MOUSE_BTN_LEFT) : false;
+          if (
+            pos &&
+            (Math.abs(pos.x - currentSettings.settingsWindowX) > 0.5 ||
+              Math.abs(pos.y - currentSettings.settingsWindowY) > 0.5)
+          ) {
+            currentSettings.settingsWindowX = Math.round(pos.x);
+            currentSettings.settingsWindowY = Math.round(pos.y);
+            settingsPosDirty = true;
+          }
+          if (settingsPosDirty && !leftDown) {
+            settingsPosDirty = false;
+            saveSettings();
+          }
+        }
+
+        const embedded = isEmbeddedWindowMode();
+        if (!embedded) {
+          gradientHeaderBar(ImGui, 'Portal Taker', {
+            tone: currentSettings.enabled ? 'gold' : 'muted',
+            badge: currentSettings.enabled
+              ? `${nearbyPortals.length} PORTAL${nearbyPortals.length === 1 ? '' : 'S'}`
+              : 'PAUSED',
+            badgeTone: nearbyPortals.length > 0 ? 'emerald' : 'muted',
+          });
+        }
+
+        keyBadge(
+          ImGui,
+          currentSettings.hotkeyEnabled ? getHotkeyDisplayString() : 'NO KEY',
+          currentSettings.hotkeyEnabled ? 'gold' : 'muted'
+        );
+        if (!embedded) {
+          ImGui.sameLine();
+          if (dockButton(ImGui, isDocked ? 'Undock' : 'Dock', isDocked, 70, 22)) {
+            if (isDocked) Plugins.undock(PLUGIN_NAME);
+            else Plugins.dock(PLUGIN_NAME);
+          }
+        }
+
+        uiKpiStrip(ImGui, 'pt_kpi', [
+          {
+            label: 'Portals',
+            value: String(nearbyPortals.length),
+            sub: `${currentSettings.searchRadius}u`,
+            tone: nearbyPortals.length > 0 ? 'emerald' : 'muted',
+            icon: 'portal',
+            tooltip: 'Valid travel portals currently in scan radius (excludes PortalPlatform hazards).',
+          },
+          {
+            label: 'Nearest',
+            value: nearbyPortals.length > 0 ? `${nearbyPortals[0].distance.toFixed(0)}u` : 'None',
+            tone: nearbyPortals.length > 0 ? 'gold' : 'muted',
+            tooltip: 'Distance to the closest clickable travel portal.',
+          },
+          {
+            label: 'Chip Pos',
+            value: `${currentSettings.buttonX},${currentSettings.buttonY}`,
+            tone: currentSettings.buttonLocked ? 'amber' : 'info',
+            tooltip: 'Floating quick-take pill screen coordinates (visible even when F12 hides UI).',
+          },
+        ]);
+
+        gradientDivider(ImGui, { tone: 'gold', spacingY: 5 });
+
+        withCard(ImGui, 'pt_detect', { title: 'Detection & Floating Runic Chip', tone: 'gold' }, () => {
+          if (!embedded || !currentSettings.enabled) {
+            uiToggle(ImGui, 'Enable Portal Taker##pt_enabled', mvEnabled, {
+              fullWidth: true,
+              desc: 'Scan nearby safe portals & block Sanctum hazard platforms',
+              tone: 'emerald',
+              onChange: (v) => {
+                currentSettings.enabled = v;
+                saveSettings({ enabled: v });
+                if (!v) {
+                  releasePortalLocks(true);
+                  nearbyPortals = [];
+                  _pendingPortalTake = null;
+                }
+              },
+            });
+          }
+
+          uiToggle(ImGui, 'Auto-Show Floating Chip##pt_autoshow', mvAutoShow, {
+            fullWidth: true,
+            desc: 'Show quick-take pill when a valid travel portal is in range (stays visible on F12)',
+            tone: 'gold',
+            onChange: (v) => {
+              currentSettings.autoShowOnPortal = v;
+              saveSettings({ autoShowOnPortal: v });
+            },
+          });
+
+          uiToggle(ImGui, 'Lock Chip Position##pt_lock', mvButtonLocked, {
+            fullWidth: true,
+            desc: 'Prevent accidental dragging (right-click chip anytime for settings)',
+            tone: 'amber',
+            onChange: (v) => {
+              currentSettings.buttonLocked = v;
+              saveSettings({ buttonLocked: v });
+            },
+          });
+
+          if (
+            uiButton(ImGui, 'Reset Chip Position##pt_reset_chip', {
+              variant: 'secondary',
+              tone: 'gold',
+              compact: true,
+              tooltip: `Move the floating quick-take chip back to (${DEFAULT_SETTINGS.buttonX}, ${DEFAULT_SETTINGS.buttonY}) immediately.`,
+            })
+          ) {
+            resetChipPosition();
+          }
+          uiHelpMarker(
+            ImGui,
+            'Immediately snaps the floating portal pill back to its default coordinates if dragged off-screen or after a resolution change.',
+            { sameLine: true }
+          );
+
+          gradientDivider(ImGui, { tone: 'muted', thickness: 1, spacingY: 4 });
+
+          uiSliderInt(ImGui, 'Search Radius##pt_radius', mvSearchRadius, 20, 120, {
+            suffix: 'u',
+            defaultVal: DEFAULT_SETTINGS.searchRadius,
+            tone: 'gold',
+            width: Math.max(120, getEffectiveAvailWidth(ImGui, 240) - 26),
+            onChange: (v) => {
+              currentSettings.searchRadius = v;
+              saveSettings({ searchRadius: v });
+            },
+          });
+          uiHelpMarker(
+            ImGui,
+            'Maximum grid distance to scan for clickable Town/Map portals. Portals beyond 4u require walkable Line of Sight.',
+            { sameLine: true }
+          );
+
+          uiSliderFloat(ImGui, 'Chip Opacity##pt_opacity', mvButtonOpacity, 0.15, 1.0, {
+            decimals: 2,
+            defaultVal: DEFAULT_SETTINGS.buttonOpacity,
+            tone: 'info',
+            onChange: (v) => {
+              currentSettings.buttonOpacity = v;
+              saveSettings({ buttonOpacity: v });
+            },
+          });
+        });
+
+        withCard(ImGui, 'pt_hotkey', { title: 'Quick-Take Hotkey', tone: 'info' }, () => {
+          uiToggle(ImGui, 'Enable Quick-Take Hotkey##pt_hk_en', mvHotkeyEnabled, {
+            fullWidth: true,
+            desc: 'Forces a fresh portal scan & triggers LoS-checked entry via keyboard shortcut',
+            tone: 'cyan',
+            onChange: (v) => {
+              currentSettings.hotkeyEnabled = v;
+              saveSettings();
+            },
+          });
+
+          if (currentSettings.hotkeyEnabled) {
+            settingsRow(ImGui, 'Keybind (Esc/Del)', () => {
+              hotkeyPill(ImGui, 'pt_hk_pill', hotkeyBinding, {
+                width: 130,
+                onChange: (next) => {
+                  currentSettings.hotkeyKey = next.key;
+                  currentSettings.hotkeyCtrl = next.ctrl;
+                  currentSettings.hotkeyShift = next.shift;
+                  currentSettings.hotkeyAlt = next.alt;
+                  saveSettings();
+                },
+              });
+              uiHelpMarker(
+                ImGui,
+                'Pressing this shortcut immediately rescans portals before sending the 0x01B7 interact packet so it never uses a stale target.',
+                { sameLine: true }
+              );
+            });
+          }
+        });
+
+        withCard(
+          ImGui,
+          'pt_portals',
+          { title: 'Nearby Safe Portals', tone: nearbyPortals.length > 0 ? 'emerald' : 'muted' },
+          () => {
+            if (nearbyPortals.length > 0) {
+              for (let i = 0; i < nearbyPortals.length; i++) {
+                const p = nearbyPortals[i];
+                if (
+                  uiButton(ImGui, `${rawDrawText(p.name)}##pt_row_${p.id >>> 0}_${i}`, {
+                    variant: i === 0 ? 'emerald' : 'secondary',
+                    tone: i === 0 ? 'emerald' : 'gold',
+                    icon: 'portal',
+                    badge: `${p.distance.toFixed(0)}u`,
+                    fullWidth: true,
+                    compact: true,
+                    tooltip: `Click to take ${p.name}\nGrid: (${Math.floor(p.gridX)}, ${Math.floor(p.gridY)})\nID: ${p.id >>> 0}`,
+                  })
+                ) {
+                  takePortal(p.id, p.gridX, p.gridY, p.name);
+                }
+              }
+              gradientDivider(ImGui, { tone: 'emerald', spacingY: 4 });
+              if (
+                uiButton(ImGui, 'Take Nearest Portal###pt_take_nearest', {
+                  variant: 'primary',
+                  tone: 'emerald',
+                  icon: 'portal',
+                  fullWidth: true,
+                  height: 28,
+                  tooltip: 'Immediately interact with the closest valid travel portal.',
+                })
+              ) {
+                takeNearestPortal();
+              }
+            } else {
+              uiEmptyState(
+                ImGui,
+                'No Safe Portals In Range',
+                `Scanning within ${currentSettings.searchRadius}u radius`,
+                {
+                  icon: 'portal',
+                  tone: 'muted',
+                  height: 82,
+                }
+              );
+            }
+          }
+        );
+      }
+    );
+
+    if (appliedLayoutThisFrame) {
+      applySettingsLayoutOnce = false;
+    } else if (!isHosted && !expanded && !currentSettings.settingsWindowCollapsed) {
+      currentSettings.settingsWindowCollapsed = true;
+      saveSettings({ settingsWindowCollapsed: true });
+    }
+    if (!isHosted && !mvSettingsOpen.value && currentSettings.showSettingsWindow) {
+      currentSettings.showSettingsWindow = false;
+      saveSettings({ showSettingsWindow: false });
+    }
+  });
+}
+
+function onTick() {
+  runTickWork();
+}
+
+function onDraw() {
+  runTickWork();
   drawPortalButton();
-  
-  // Settings window respects F12
+}
+
+function onDrawUI() {
   drawSettingsWindow();
 }
 
-// Initialize
-loadSettings();
-console.log('[PortalTaker] Plugin loaded');
+function onEnable() {
+  lastTickFrame = -1;
+  lastTickAt = -1;
+  ensureAreaChangeSubscription();
+  loadSettings();
+}
 
-// Export plugin
+function onDisable() {
+  nearbyPortals = [];
+  _pendingPortalTake = null;
+  lastSearchTime = 0;
+  lastTickFrame = -1;
+  lastTickAt = -1;
+  hotkeyBinding.listening = false;
+  teardownAreaChangeSubscription();
+  releasePortalLocks(true);
+}
+
+registerDeadlineShift('portal_taker', (gap) => {
+  if (_pendingPortalTake) _pendingPortalTake.at = shiftTime(_pendingPortalTake.at, gap);
+});
+
+onSessionReset(() => {
+  currentPlayerName = null;
+  settingsLoaded = false;
+  currentSettings = getEffectiveDefaults();
+  syncHotkeyBindingFromSettings();
+  nearbyPortals = [];
+  _pendingPortalTake = null;
+  hotkeyBinding.listening = false;
+  releasePortalLocks(false);
+});
+
 export const portalTakerPlugin = {
-  onDraw: onDraw,
-  onLoad() {
-    loadSettings();
-  },
-  // Allow opening settings from Plugin Manager or other scripts
+  onTick,
+  onDraw,
+  onDrawUI,
+  onEnable,
+  onDisable,
   showSettings() {
-    currentSettings.showSettingsWindow = true;
-  }
+    openSettingsWindow();
+  },
+  toggleSettings() {
+    toggleSettingsWindow();
+  },
 };
 
 export const PortalTaker = {
-  getNearbyPortals() { return nearbyPortals; },
+  getNearbyPortals() {
+    return nearbyPortals;
+  },
   searchNow() {
     lastSearchTime = 0;
     searchForPortals();
     return nearbyPortals;
   },
-  takePortal: takePortal,
-  takeNearestPortal: takeNearestPortal,
-  showSettings() { currentSettings.showSettingsWindow = true; }
+  takePortal,
+  takeNearestPortal,
+  resetChipPosition,
+  showSettings() {
+    openSettingsWindow();
+  },
+  toggleSettings() {
+    toggleSettingsWindow();
+  },
 };
+
+export { colorToU32 };

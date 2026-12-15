@@ -1,122 +1,152 @@
-/**
- * Rotation Builder v2
- * 
- * Build custom skill rotations with conditions and save them.
- * Skills are stored by NAME for shareability - rotations work across
- * different characters even if skill slots differ.
- * 
- * Features:
- * - Add skills from Active Skills list (no manual packet copying)
- * - Search skills by name
- * - Multiple targeting modes: Target, Self, Direction, Position
- * - Test Skill feature to try skills before adding
- * - Shareable rotations (skill names, not slot-dependent)
- */
+import { POE2Cache, isPassiveBoneWallEntity, isEncounterDaemonEntity } from './poe2_cache.js';
+import { coerceScalarToDefaultType } from './Settings.js';
+import {
+  buildTargetPacket as pktBuildTargetPacket,
+  buildSelfPacket as pktBuildSelfPacket,
+  buildDirectionalPacket as pktBuildDirectionalPacket,
+  buildContinuationPacket as pktBuildContinuationPacket,
+  buildMoveHeadingPacket,
+  buildStopMovementPacket,
+  buildStopActionPacket,
+  normalizeSkillBytes,
+  sendPacketSafe,
+  isValidServerEntityId,
+} from './core/packets.js';
+import {
+  OFFSETS,
+  r64,
+  isUserPtr,
+  isInGameMemorySafe,
+  readActorBuildupBars,
+  readActorChannelState,
+  readActorFreezeBuildup,
+  readAnimationStage,
+  isUsableCorpse,
+} from './core/offsets.js';
+import { createSafeStore, deepClone } from './core/safe_store.js';
+import { isEmbeddedWindowMode, onSessionReset } from './core/unified_menu_host.js';
+import { POE2_STAT_IDS } from './generated/poe2_stat_ids.js';
+import { readCombatStat } from './core/action_queue_model.js';
+import { computeCooldownWallClock } from './core/weakaura_hud.js';
+import { createComboLedger } from './core/combat_predictors.js';
+import { targetSetAside } from './core/combat/target_set_aside.js';
+import { inferBuildArchetype } from './core/combat/range_bands.js';
+import {
+  WHY,
+  liveHostileReason,
+  findLiveHostile,
+  isOffensiveStep,
+  createStepReasonTracker,
+  createChargeCooldownTracker,
+} from './core/combat/hostile_gate.js';
+import {
+  computeEffectiveVitals,
+  matchesBuffCondition,
+  hasFreezeImmunityBuff,
+  hasFreezeImmunityStat,
+} from './core/trigger_engine.js';
+import { hasCursorItem } from './inventory.js';
+import { searchBuffCatalog, lookupBuffInfo } from './generated/poe2_buff_catalog.js';
+import {
+  PALETTE,
+  escImGui,
+  rawDrawText,
+  colorToU32,
+  getCachedMV,
+  getEffectiveAvailWidth,
+  withChild,
+  withCard,
+  withAccordion,
+  sectionHeader,
+  statusBadge,
+  segmentedTabs,
+  uiToggle,
+  uiSliderInt,
+  uiSliderFloat,
+  uiSearchBox,
+  uiTextInput,
+  uiButton,
+  uiConfirmButton,
+  safeInvisibleButton,
+  safeDummy,
+  uiChipGroup,
+  uiPresetStrip,
+  uiHelpMarker,
+  uiEmptyState,
+  uiExpertToggle,
+  isExpertMode,
+  drawCircularGraduation,
+  keyBadge,
+  gradientDivider,
+  settingsRow,
+  uiWrappedText,
+} from './core/imgui_theme.js';
 
-import { poe2, POE2Cache } from './poe2_cache.js';
-import { int32ToBytesBE } from './movement.js';
+const _RX_H0 = /Player$/i;
+const _RX_H1 = /([a-z])([A-Z])/g;
+const _RX_H2 = /[_-]+/g;
+const _RX_H3 = /\s+/g;
+const _RX_H4 = /\bsnipe\b/i;
+const _RX_H5 = /[^a-z0-9]+/g;
+const _RX_H6 = /spell|curse|nova|spark|arc|fireball|comet|frostbolt|essence|contagion/i;
+const _RX_H7 = /^[\x20-\x7E]+$/;
+const _RX_H8 = /[A-Za-z]/;
 
-// Rotation data structure - loaded from file
-let rotations = [];
-let currentRotationName = "default";
-let availableRotations = [];
-const ROTATIONS_FILE = "rotations_v2.json";
-const rotationNameInput = new ImGui.MutableVariable("default");
-
-// UI state
-let editingIndex = -1;
-let activeTab = 0;  // 0 = Rotation, 1 = Add Skill, 2 = Test Skill, 3 = Entity Skills
-
-// Per-skill inline editor state for the hold-channel timeout. Tracks which skill
-// the shared MutableVariable currently mirrors so we re-sync on edit-target switch.
-const editChannelTimeoutVar = new ImGui.MutableVariable(1700);
-let editChannelTimeoutSkillIdx = -1;
-
-// Entity skills explorer state
-const entitySkillsRange = new ImGui.MutableVariable(500);
-let selectedEntityIndex = -1;
-let expandedEntitySkills = {};  // Track which entities are expanded
-const entityTestMode = new ImGui.MutableVariable(0);  // 0=Target, 1=Self, 2=Direction, 3=Cursor
-const entityTestDistance = new ImGui.MutableVariable(200);
-const entityTestAngle = new ImGui.MutableVariable(0);
-const entityTestChanneled = new ImGui.MutableVariable(false);
-
-// Add skill state
-const searchSkillName = new ImGui.MutableVariable("");
-const manualSkillName = new ImGui.MutableVariable("New Skill");
-const manualPacket = new ImGui.MutableVariable("85 06 00 40");
-let selectedActiveSkill = -1;
-let selectedTargetMode = 0;  // 0=Target, 1=Self, 2=Direction, 3=Position
-const directionAngle = new ImGui.MutableVariable(0);
-const directionDistance = new ImGui.MutableVariable(0);
-const addChanneled = new ImGui.MutableVariable(false);
-
-// Test skill state
-let testSkillIndex = -1;
-const testTargetMode = new ImGui.MutableVariable(0);
-const testDirection = new ImGui.MutableVariable(0);
-const testDistance = new ImGui.MutableVariable(200);
-const testChanneled = new ImGui.MutableVariable(false);
-const testUseCursor = new ImGui.MutableVariable(false);
-
-// Condition editing
-let selectedConditionType = 0;
-let selectedOperator = 0;
-const conditionValue = new ImGui.MutableVariable(0);
-const conditionStringValue = new ImGui.MutableVariable("");
-const conditionRadius = new ImGui.MutableVariable(30);   // radius slider for 'nearby_monster_count'
-
-// Per-skill last-cast timestamps (ms) for the 'cast_interval_ms' condition.
-// Keyed by skill identity (name). Updated when a skill successfully fires.
-const _lastCastAt = {};
-function _skillKey(skill) {
-  return (skill && (skill.skillName || skill.resolvedName || skill.name)) || '?';
-}
-
-// Hard floor between casts of the SAME skill, applied even when a skill has no cast_interval_ms
-// condition. Prevents the multi-caster double-fire (auto-attack via onDraw + SpikenQOL bot via onTick
-// both drive the shared rotation) from spamming ANY skill. 250ms is comfortably below our real cast
-// cadence, so it never slows a skill that was already gated, but kills rapid double-fires.
+const G2W = 250.0 / 23.0;
+const ROTATIONS_FILE = 'rotations_v2.json';
 const GLOBAL_MIN_CAST_GAP_MS = 250;
-function _skillIntervalMs(skill) {
-  const c = skill && skill.conditions && skill.conditions.find(x => x && x.type === 'cast_interval_ms');
-  const v = c ? parseFloat(c.value) : 0;
-  return Math.max(GLOBAL_MIN_CAST_GAP_MS, v || 0);
-}
-// One-cast-per-frame arbiter: set to the frame number on a successful cast so a second caller in the
-// SAME frame can't double-fire. Shared module state (single module instance, audit-confirmed).
-let _lastCastFrame = -1;
-let _lastGlobalCastAt = 0;  // wall-clock of the last SUCCESSFUL cast of ANY skill (global post-cast gate)
-// TASK-72 A1 (STALL_WAKE_ON): a client stall (frames stopped >600ms) with shaky HP on wake -> hold new casts
-// 1.5s so dodge/egress moves first instead of attack-rooting into the burst (the cast-before-egress death).
-// Cadence is stamped in channelArbiterTick -- the module's per-frame entry (executeRotation is target-gated,
-// so its own call gaps are fight gaps, not client stalls). Recovery to >=90% HP releases the hold early.
+export const DEFAULT_CAST_GAP_MS = 110;
+const CONSUMED_CORPSE_TTL_MS = 8000;
+
 const STALL_WAKE_ON = true;
 const STALL_WAKE_GAP_MS = 600;
 const STALL_WAKE_HOLD_MS = 1500;
-const STALL_WAKE_HP_FRAC = 0.90;
-let _rotTickAt = 0;
-let _rotStallHoldUntil = 0;
-let _rotStallLogAt = 0;
-// Why the last executeRotation call didn't cast: '' = it cast; 'gated' = frame/global-gate spacing;
-// 'channeling' = hold-channel in progress; 'ready-gated' = a skill was willing but cooldown/floor held
-// it (target attackable -> the game-side action repeat is WANTED filler DPS); 'no-skill-eligible' = no
-// skill's conditions pass for this target (nothing wants to attack it -> the repeat must be stopped).
-let _lastNoFireReason = '';
-export function lastNoFireReason() { return _lastNoFireReason; }
+const STALL_WAKE_HP_FRAC = 0.9;
+const STALL_WAKE_MIN_HP_DROP_PCT = 10;
+const STALL_WAKE_COOLDOWN_MS = 3000;
 
-// Targeting modes
+const CHANNEL_THREAT_INTERRUPT_ON = true;
+const CHANNEL_THREAT_R = 35;
+const CHANNEL_THREAT_FRESH_MS = 250;
+const _CHANNEL_STALE_MS = 5000;
+const _CHANNEL_TIMEOUT_CAP_MS = 3000;
+const _CHANNEL_TIMEOUT_DEFAULT_MS = 1700;
+const _CHANNEL_TIMEOUT_JITTER_MS = 100;
+
+export const SKILL_RENAME_MIGRATION_MAP = Object.freeze({
+  'mirage archer': 'Projected Mirage',
+  blink: 'Sand Blink',
+  electromagnetism: 'Shocking Rift',
+  'cold snap': 'Snap',
+  'charge infusion': 'Charge Regulation',
+  'chaotic infusion': 'Chaotic Surge',
+  'flame effigy': 'Burning Effigy',
+  'poisonous concoction': 'Acidic Concoction',
+  'infuse weapon': 'Elemental Surge',
+  'abyssal living bomb': 'Untether',
+  'sigil of life': 'Rite of Restoration',
+  'encased in jade': 'Encase in Jade',
+  'shield block': 'Raise Shield',
+  'corpse cloud': 'Decompose',
+});
+
+const SWAPPED_SKILL_ALIASES = Object.freeze({
+  'galvanic shards': ['Shockburst Shards', 'Galvanic Rounds'],
+  'shockburst rounds': ['Galvanic Rounds', 'Shockburst Shards'],
+  'artillery ballista': ['Siege Ballista', 'Artillery Ballista'],
+  'ripwire ballista': ['Artillery Ballista', 'Siege Ballista'],
+});
+
 const TARGET_MODES = [
-  { id: 'target', label: 'Target Entity', desc: 'Attack the auto-attack target (alive)' },
-  { id: 'dead_target', label: 'Dead Target', desc: 'Target nearest dead entity (corpse skills)' },
-  { id: 'cursor_target', label: 'Cursor Target', desc: 'Target entity nearest to cursor' },
-  { id: 'dead_cursor_target', label: 'Dead Cursor Target', desc: 'Target dead entity nearest to cursor' },
+  { id: 'target', label: 'Target', desc: 'Attack the auto-attack target (alive)' },
+  { id: 'dead_target', label: 'Corpse', desc: 'Target nearest usable corpse' },
+  { id: 'cursor_target', label: 'Cursor Tgt', desc: 'Target alive hostile nearest to cursor' },
+  { id: 'dead_cursor_target', label: 'Cursor Corpse', desc: 'Target usable corpse nearest to cursor' },
   { id: 'self', label: 'Self', desc: 'Cast on self (no target ID)' },
-  { id: 'direction', label: 'Direction', desc: 'Cast in a direction (angle + distance)' },
-  { id: 'cursor', label: 'Cursor Position', desc: 'Cast at cursor/mouse position' }
+  { id: 'direction', label: 'Direction', desc: 'Cast in a fixed direction (angle + distance)' },
+  { id: 'cursor', label: 'Cursor Pos', desc: 'Cast at exact cursor ground position' },
 ];
 
-// Condition types
 const CONDITION_TYPES = [
   { id: 'always', label: 'Always (no condition)', unit: 'none' },
   { id: 'distance', label: 'Distance to target', unit: 'units' },
@@ -126,2546 +156,5372 @@ const CONDITION_TYPES = [
   { id: 'monster_rarity', label: 'Monster Rarity', unit: 'rarity' },
   { id: 'monster_has_buff', label: 'Monster has buff', unit: 'buff_name' },
   { id: 'monster_missing_buff', label: 'Monster missing buff', unit: 'buff_name' },
+  { id: 'monster_debuff_time_left', label: 'Monster debuff time left (sec)', unit: 'buff_time' },
   { id: 'player_health', label: 'Player Health %', unit: '%' },
   { id: 'player_mana', label: 'Player Mana', unit: 'points' },
   { id: 'player_mana_pct', label: 'Player Mana %', unit: '%' },
   { id: 'player_es', label: 'Player ES %', unit: '%' },
+  { id: 'player_spirit_pct', label: 'Player Spirit %', unit: '%' },
   { id: 'player_rage', label: 'Player Rage', unit: 'points' },
   { id: 'player_rage_pct', label: 'Player Rage %', unit: '%' },
+  { id: 'player_power_charges', label: 'Player Power Charges', unit: 'count' },
+  { id: 'player_frenzy_charges', label: 'Player Frenzy Charges', unit: 'count' },
+  { id: 'player_endurance_charges', label: 'Player Endurance Charges', unit: 'count' },
+  { id: 'player_combo_stacks', label: 'Player Combo Stacks (Tempest Bell / Culmination)', unit: 'count' },
   { id: 'player_has_buff', label: 'Player has buff', unit: 'buff_name' },
   { id: 'player_missing_buff', label: 'Player missing buff', unit: 'buff_name' },
-  // Crossbow ammo by name (part of it is enough): the fire skill or load skill name, e.g. "Fragmentation",
-  // "Permafrost", or "Basic" for plain bolts. The Buff Viewer shows the names and what is loaded.
+  { id: 'player_buff_stacks', label: 'Player buff stacks (name)', unit: 'buff_stacks' },
+  { id: 'player_buff_time_left', label: 'Player buff time left (sec)', unit: 'buff_time' },
+  { id: 'player_shapeshift_form', label: 'Player shapeshift form is', unit: 'buff_name' },
+  { id: 'player_not_shapeshift_form', label: 'Player shapeshift form is NOT', unit: 'buff_name' },
+  { id: 'player_weapon_set', label: 'Player active Weapon Set (1 or 2)', unit: 'count' },
   { id: 'crossbow_ammo_loaded', label: 'Crossbow ammo loaded is (name)', unit: 'buff_name' },
   { id: 'crossbow_ammo_not_loaded', label: 'Crossbow ammo loaded is NOT (name)', unit: 'buff_name' },
   { id: 'crossbow_bolts', label: 'Crossbow bolts left (loaded ammo)', unit: 'count' },
   { id: 'monster_cullable', label: 'Monster is cullable', unit: 'bool' },
   { id: 'monster_stunnable', label: 'Monster is stunnable (stagger)', unit: 'bool' },
-  // Throttle: only fire this skill if at least N ms have passed since it last fired (per-skill timer).
-  // Operator is ignored (always a "min elapsed" gate). e.g. cast Lightning Rod every 6000ms.
+  { id: 'monster_freeze_buildup_pct', label: 'Monster Freeze buildup % (100=Frozen)', unit: '%' },
+  { id: 'monster_primed_for_freeze', label: 'Monster is Primed for Freeze (>=80%)', unit: 'bool' },
   { id: 'cast_interval_ms', label: 'Cast interval (min ms between casts)', unit: 'ms' },
-  // AoE-at-packs: count of alive monsters within `radius` grid units of the target (else player),
-  // compared via operator/value. e.g. >= 3 monsters within 30. Adds a radius slider.
   { id: 'nearby_monster_count', label: 'Nearby monster count (radius)', unit: 'count' },
-  // Maintain-a-deployable: count entities whose metadata path contains `stringValue` (e.g. your own
-  // "TornadoShotTornado" / "LightningRod") within `radius` of the target (else player). e.g. < 1 =
-  // "none of mine up near the target" -> recast. Pair with cast_interval_ms to throttle re-placement.
   { id: 'nearby_deployable_count', label: 'Nearby deployable count (by path, radius)', unit: 'count' },
-  // Channel-release condition (only ChannelledSnipe tested): on a channelled skill, release the hold the
-  // instant the perfect-strike window opens (anim stage > 20). Does NOT gate casting — it's a release marker.
-  { id: 'perfectWindow', label: 'Perfect Window release (channelled — Snipe)', unit: 'none' }
+  { id: 'perfectWindow', label: 'Perfect Window release (channelled - Snipe)', unit: 'none' },
 ];
 
-const RARITY_VALUES = { NORMAL: 0, MAGIC: 1, RARE: 2, UNIQUE: 3 };
+const CONDITION_PRESETS = [
+  {
+    id: 'boss_only',
+    label: 'Boss Only',
+    tone: 'gold',
+    desc: 'Only cast on Unique bosses (monster_rarity >= 3)',
+    cond: { type: 'monster_rarity', operator: '>=', value: 3, stringValue: '' },
+  },
+  {
+    id: 'refresh_buff_15',
+    label: 'Refresh Buff <1.5s',
+    tone: 'emerald',
+    desc: 'Pre-refresh a timed player buff before it expires (or cast when missing)',
+    cond: { type: 'player_buff_time_left', operator: '<', value: 1.5, stringValue: 'charged_staff_stack' },
+  },
+  {
+    id: 'refresh_curse_20',
+    label: 'Refresh Curse <2.0s',
+    tone: 'violet',
+    desc: 'Pre-refresh a curse/mark/exposure debuff on target before it drops',
+    cond: { type: 'monster_debuff_time_left', operator: '<', value: 2.0, stringValue: 'curse' },
+  },
+  {
+    id: 'pack_4',
+    label: 'Pack >= 4',
+    tone: 'cyan',
+    desc: 'Only cast when 4+ monsters are within 40u',
+    cond: { type: 'nearby_monster_count', operator: '>=', value: 4, radius: 40, stringValue: '' },
+  },
+  {
+    id: 'missing_buff',
+    label: 'Missing Buff',
+    tone: 'emerald',
+    desc: 'Cast when a required player buff is missing (edit buff name below)',
+    cond: { type: 'player_missing_buff', operator: '==', value: 0, stringValue: 'arcane_surge' },
+  },
+  {
+    id: 'low_life',
+    label: 'Low Life',
+    tone: 'crimson',
+    desc: 'Cast when player guarded Health % <= 50%',
+    cond: { type: 'player_health', operator: '<=', value: 50, stringValue: '' },
+  },
+  {
+    id: 'ammo_empty',
+    label: 'Ammo Empty',
+    tone: 'amber',
+    desc: 'Cast reload/bolt skill when crossbow bolts <= 0',
+    cond: { type: 'crossbow_bolts', operator: '<=', value: 0, stringValue: '' },
+  },
+  {
+    id: 'parried_target',
+    label: 'Parried Tgt',
+    tone: 'cyan',
+    desc: 'PoE2 1.0 Huntress payoff: cast when target has parried debuff',
+    cond: { type: 'monster_has_buff', operator: '==', value: 0, stringValue: 'parried' },
+  },
+  {
+    id: 'heavy_stunned',
+    label: 'Heavy Stun',
+    tone: 'gold',
+    desc: 'PoE2 1.0 Boneshatter / slam payoff: cast when target has stun_display_buff',
+    cond: { type: 'monster_has_buff', operator: '==', value: 0, stringValue: 'stun_display_buff' },
+  },
+  {
+    id: 'in_shapeshift',
+    label: 'Shapeshifted',
+    tone: 'violet',
+    desc: 'PoE2 1.0 Druid / Infernalist: cast only while shifted (bear/wolf/wyvern/demon)',
+    cond: { type: 'player_shapeshift_form', operator: '==', value: 0, stringValue: 'any_shifted' },
+  },
+  {
+    id: 'primed_freeze',
+    label: 'Primed Frz',
+    tone: 'cyan',
+    desc: 'PoE2 1.0 Cold payoff: cast when target Freeze buildup >= 80% or Frozen',
+    cond: { type: 'monster_freeze_buildup_pct', operator: '>=', value: 80, stringValue: '' },
+  },
+  {
+    id: 'ws2_only',
+    label: 'WS 2 Only',
+    tone: 'amber',
+    desc: 'PoE2 1.0 Dual Weapon Set: cast only when Weapon Set 2 is active',
+    cond: { type: 'player_weapon_set', operator: '==', value: 2, stringValue: '' },
+  },
+];
+
 const RARITY_LABELS = ['Normal', 'Magic', 'Rare', 'Unique'];
 const OPERATORS = ['>', '<', '>=', '<=', '==', '!='];
 
-// Direction presets for easy selection
 const DIRECTION_PRESETS = [
-  { angle: 0, label: 'E (Right)' },
+  { angle: 0, label: 'E' },
   { angle: 45, label: 'NE' },
-  { angle: 90, label: 'N (Up)' },
+  { angle: 90, label: 'N' },
   { angle: 135, label: 'NW' },
-  { angle: 180, label: 'W (Left)' },
+  { angle: 180, label: 'W' },
   { angle: 225, label: 'SW' },
-  { angle: 270, label: 'S (Down)' },
-  { angle: 315, label: 'SE' }
+  { angle: 270, label: 'S' },
+  { angle: 315, label: 'SE' },
 ];
 
-// ============================================================================
-// SKILL LOOKUP - Find skill packet by name from active skills
-// ============================================================================
+const TEST_MODE_CHIPS = [
+  { id: '0', label: 'Target' },
+  { id: '1', label: 'Corpse' },
+  { id: '2', label: 'Cursor Tgt' },
+  { id: '3', label: 'Cursor Corpse' },
+  { id: '4', label: 'Self' },
+  { id: '5', label: 'Direction' },
+];
 
-// Per-frame caches. Workflow finding: getActiveSkills was the dominant per-cast
-// cost -- raw poe2.getLocalPlayer() called once per skill lookup in findSkillByName,
-// hitting the shared player-component mutex 36-60x/sec during a 6-skill rotation
-// firing at 3-5 casts/sec. Cache the active-skills list per frame and memoize
-// findSkillByName per (frame, name) so repeated lookups within a frame are O(1).
+const _RB_OP_CHIPS = OPERATORS.map((op, idx) => ({ id: String(idx), label: op }));
+const _RB_RARITY_CHIPS = RARITY_LABELS.map((lbl, r) => ({ id: String(r), label: lbl }));
+const _RB_STUDIO_TABS = [
+  { label: 'Pipeline', badge: 0 },
+  { label: 'Add Skill' },
+  { label: 'Profiles' },
+  { label: 'Sandbox' },
+];
+const _RB_PIPE_WS_CHIPS = [
+  { id: 'all', label: 'All', badge: 0, tone: 'gold' },
+  { id: 'ws1', label: 'WS I', badge: 0, tone: 'gold' },
+  { id: 'ws2', label: 'WS II', badge: 0, tone: 'info' },
+];
+const _RB_AUTOFLOW_PROFILE_CHIPS = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    tone: 'emerald',
+    tooltip: 'Marks & nukes on Rare/Boss, primers & buffs on cadence, continuous clear & fallback',
+  },
+  {
+    id: 'speed_clear',
+    label: 'Speed Clear',
+    tone: 'cyan',
+    tooltip: 'Fastest pack clearing: saves marks for Unique bosses and prioritizes primary AoE clear',
+  },
+  {
+    id: 'boss_melter',
+    label: 'Boss Melter',
+    tone: 'gold',
+    tooltip: 'Aggressive debuffs, warcries, totems & burst nukes on every pack and boss',
+  },
+];
+
+const AF_SKIP_NONCOMBAT_RX =
+  /^(?:move|player\s*move|interact|portal|town\s*portal|inspect|identify|default\s*walk|sprint|raise\s*shield|active\s*block|parry|tame\s*beast|bind\s*spectre|raise\s*spectre|summon\s*infernal\s*hound|skeletal\s+(?:warrior|arsonist|sniper|cleric|reaver|brute|frost\s*mage|storm\s*mage)|empty_action)$/i;
+const AF_SKIP_RESERVATION_RX =
+  /(?:^|[\s_/-])(?:herald\s+of|blasphemy|cast\s+on|cast\s+when|archmage|grim\s+feast|wind\s+dancer|ghost\s+dance|combat\s+frenzy|lingering\s+illusion|withering\s+presence|raging\s+spirits|scavenged\s+plating|time\s+of\s+need|overwhelming\s+presence|berserk|alchemist'?s\s+boon|attrition|magma\s+barrier|arctic\s+armour|tempest\s+shield|vitality|clarity|precision|cannibalism|herbalism|petrified\s+blood|demon\s+form|bear\s+form|wolf\s+form|wyvern\s+form|shapeshift|blink|sand\s+blink)(?:$|[\s_/-])|(?:^meta|reservation|blasphemy|_ammo$|ammoplayer$|\bammo\b)/i;
+const AF_MOBILITY_RX =
+  /\b(?:escape\s*shot|disengage|wave\s+of\s+frost|frozen\s+locus|wing\s+blast|cross\s+slash|leap\s+slam|shield\s+charge|vaulting\s+impact|thunderous\s+leap)\b/i;
+const AF_GUARD_RX =
+  /\b(?:convalescence|rite\s+of\s+restoration|sigil\s+of\s+life|encase\s+in\s+jade|bone\s+armour|molten\s+shell|steelskin|immortal\s+call|arcane\s+cloak|time\s+freeze)\b/i;
+const AF_DEBUFF_RX =
+  /\b(?:mark|flammability|conductivity|hypothermia|elemental\s+weakness|despair|enfeeble|temporal\s+chains|vulnerability|curse)\b/i;
+const AF_PRIMER_RX =
+  /\b(?:lightning\s+rod|frost\s+bomb|solar\s+orb|orb\s+of\s+storms|flame\s+wall|contagion|gas\s+arrow|vine\s+arrow|oil\s+grenade|voltaic\s+grenade|gas\s+grenade|flash\s+grenade|freezing\s+salvo|stormcaller\s+arrow|electrocuting\s+arrow|explosive\s+spear)\b/i;
+const AF_BUFF_RX =
+  /\b(?:infernal\s+cry|seismic\s+cry|ancestral\s+cry|fortifying\s+cry|arctic\s+howl|warcry|barrage|charged\s+staff|mana\s+tempest|sigil\s+of\s+power|blood\s+rage|unbound\s+avatar|elemental\s+surge|chaotic\s+surge|pain\s+offering|soul\s+offering|bone\s+offering)\b/i;
+const AF_CORPSE_RX = /\b(?:detonate\s+dead|profane\s+ritual|unearth|decompose|corpse\s+cloud|raise\s+zombie)\b/i;
+const AF_TOTEM_RX = /\b(?:ballista|totem|dark\s+effigy|burning\s+effigy|flame\s+effigy|mortar\s+cannon)\b/i;
+const AF_STUN_PAYOFF_RX = /\b(?:boneshatter|crushing\s+blow)\b/i;
+const AF_FREEZE_PAYOFF_RX = /^(?:snap|cold\s+snap)$/i;
+const AF_COMBO_PAYOFF_RX = /\b(?:tempest\s+bell)\b/i;
+const AF_BOSS_NUKE_RX =
+  /\b(?:hammer\s+of\s+the\s+gods|supercharged\s+slam|sunder|comet|meteor|plasma\s+blast|snipe|perfect\s+strike|spiral\s+volley|falling\s+thunder|flameblast|hexblast|conductive\s+runes)\b/i;
+const AF_AOE_PAYOFF_RX =
+  /\b(?:rain\s+of\s+arrows|firestorm|eye\s+of\s+winter|explosive\s+grenade|cluster\s+grenade|whirling\s+assault|command[:\s])/i;
+const AF_BASIC_RX =
+  /^(?:bow\s*shot|crossbow\s*shot|mace\s*strike|quarterstaff\s*strike|spear\s*(?:stab|throw)|wand\s*shot|firebolt|chaos\s*bolt|freezing\s*shards|power\s*siphon|bone\s*blast|unarmed\s*strike|basic\s*attack|melee|default\s*attack)$/i;
+
+const AF_ROLE_META = Object.freeze({
+  guard: { tier: 10, label: 'GUARD', tone: 'emerald' },
+  debuff: { tier: 20, label: 'MARK/CURSE', tone: 'violet' },
+  primer: { tier: 25, label: 'PRIMER', tone: 'cyan' },
+  buff: { tier: 30, label: 'BUFF', tone: 'gold' },
+  corpse: { tier: 40, label: 'CORPSE', tone: 'amber' },
+  totem: { tier: 50, label: 'TOTEM', tone: 'info' },
+  payoff: { tier: 60, label: 'PAYOFF', tone: 'crimson' },
+  clear: { tier: 70, label: 'CLEAR', tone: 'ok' },
+  mobility: { tier: 75, label: 'MOBILITY', tone: 'muted' },
+  basic: { tier: 80, label: 'BASIC', tone: 'muted' },
+});
+
+const DEPLOYABLE_ALIASES = Object.freeze({
+  orbofstorms: 'OrbOfStorms',
+  sigilofpower: 'CircleOfPower',
+  mortarcannon: 'GrenadeTotem',
+  whirlingslash: 'SandstormSwipeStorm',
+  vinearrow: 'VineArrow',
+  darkeffigy: 'DarkEffigy',
+  tempestbell: 'TempestBell',
+  frostbomb: 'FrostBomb',
+  flamewall: 'FlameWall',
+  solarorb: 'SolarOrb',
+  ballista: 'Ballista',
+  totem: 'Totem',
+});
+
+const TARGET_INVULN_BUFF_RX =
+  /(?:^|[/_])(?:invulnerable|immune_to_damage|divine_shrine|phase_immune|abyss_lightless_well_immune|shrine_godmode|cannot_be_damaged)(?:$|[/_])/i;
+const BUFF_POSITIVE_EXCLUDE_RX = /(?:^|[_/])(?:was_just_|immun|prevent|detection|avoid_)/i;
+const NEEDLE_ALLOWS_META_RX = /(?:immun|was_just_|prevent|detection|avoid_)/i;
+
+let rotations = [];
+let _rotationsLoaded = false;
+let currentRotationName = 'default';
+let availableRotations = [];
+
+let _autoFlowConfig = {
+  enabled: true,
+  profile: 'balanced',
+  preferActiveWeaponSet: true,
+  excluded: Object.create(null),
+  included: Object.create(null),
+};
+let _autoFlowCacheSig = '';
+let _autoFlowSkillsRef = null;
+let _autoFlowWsRef = -1;
+let _autoFlowCacheResult = {
+  profile: 'balanced',
+  steps: [],
+  detected: [],
+  skippedCount: 0,
+  summary: '',
+};
+
+let activeSubTab = 0;
+let pipelineSearchText = '';
+let pipelineWsFilter = 'all';
+let addSkillWsFilter = 'all';
+let condSearchText = '';
+let rotationNameText = 'default';
+
+let editingIndex = -1;
+let editChannelTimeoutVal = _CHANNEL_TIMEOUT_DEFAULT_MS;
+let editChannelBuffText = '';
+let editChannelTimeoutSkillIdx = -1;
+
+let entitySkillsRangeVal = 500;
+let _entitySkillsCacheAt = 0;
+let _entitySkillsCache = [];
+
+let searchSkillText = '';
+let manualSkillNameText = 'New Skill';
+let manualPacketText = '86 06 00 40';
+let selectedActiveSkill = -1;
+let selectedTargetMode = 0;
+let directionAngleVal = 0;
+let directionDistanceVal = 200;
+let addChanneledVal = false;
+let addChannelUntilBuffText = '';
+let addChannelTimeoutVal = _CHANNEL_TIMEOUT_DEFAULT_MS;
+
+let testSkillIndex = -1;
+let testTargetModeVal = 0;
+let testDirectionVal = 0;
+let testDistanceVal = 200;
+let testChanneledVal = false;
+let testUseCursorVal = false;
+
+let selectedConditionType = 0;
+let selectedOperator = 0;
+let conditionValueNum = 0;
+let conditionStringText = '';
+let conditionRadiusNum = 30;
+
+const _lastCastAt = Object.create(null);
+let _lastCastFrame = -1;
+let _lastGlobalCastAt = 0;
+const _consumedCorpseIds = new Map();
+
+let _rotTickAt = 0;
+let _rotTickGapEwma = 50;
+let _rotLastVitalPct = 100;
+let _rotLastStallWakeAt = 0;
+let _rotStallHoldUntil = 0;
+let _rotStallLogAt = 0;
+let _rotStallWakeFrame = -1;
+let _lastNoFireReason = '';
+const _stepWhyLogAt = new Array(32).fill(0);
+const _stepWhy = createStepReasonTracker(32, (idx, name, code) => {
+  if (code === WHY.CAST || code === WHY.INTERVAL || code === WHY.COOLDOWN || code === WHY.CHARGES) return;
+  const now = Date.now();
+  if (now - _stepWhyLogAt[idx] < 2000) return;
+  _stepWhyLogAt[idx] = now;
+  console.log(`[Rotation] step ${idx + 1} ${name}: why-not=${code}`);
+});
+const _chargeCd = createChargeCooldownTracker(64);
+const CHANNEL_REPRESS_MAX = 3;
+const CHANNEL_REPRESS_WINDOW_MS = 5000;
+let _channelRepressCount = 0;
+let _channelRepressWindowAt = 0;
+
+let _buffAcQuery = null;
+let _buffAcHits = [];
+
+const DODGE_ROLL_SKILL_NAME_RX = /^dodge[\s_]*roll(?:player)?$/i;
+let _dodgeRollSkipLogged = false;
+
+export function isBuiltInDodgeRollSkill(skill, packetBytes = null) {
+  const pb = Array.isArray(packetBytes) ? packetBytes : Array.isArray(skill?.packetBytes) ? skill.packetBytes : null;
+  if (pb && pb.length >= 4) {
+    if ((pb[0] & 0xff) === 0x80 && (pb[1] & 0xff) === 0x00 && (pb[2] & 0xff) === 0x00 && (pb[3] & 0xfe) === 0x40) {
+      return true;
+    }
+  }
+  if (!skill || typeof skill !== 'object') return false;
+  const fields = [skill.skillName, skill.resolvedName, skill.grantedEffect, skill.name];
+  for (let i = 0; i < fields.length; i++) {
+    const raw = typeof fields[i] === 'string' ? fields[i].trim() : '';
+    if (raw && DODGE_ROLL_SKILL_NAME_RX.test(raw)) return true;
+  }
+  return false;
+}
+
+function shouldSkipBuiltInDodgeRoll(skill, packetBytes) {
+  if (!skill || skill.allowDodgeRollInRotation === true) return false;
+  if (!isBuiltInDodgeRollSkill(skill, packetBytes)) return false;
+  if (!_dodgeRollSkipLogged) {
+    _dodgeRollSkipLogged = true;
+    console.warn('[Rotation] Skipping innate DodgeRoll step in rotation (prevents nonstop dodge rolling)');
+  }
+  return true;
+}
+
+let _activeChannel = null;
 let _activeSkillsCache = null;
 let _activeSkillsCacheFrame = -1;
+let _nativeSkillsCache = null;
+let _nativeSkillsCacheFrame = -1;
 const _skillLookupCache = new Map();
 let _skillLookupCacheFrame = -1;
+let _skillSlotIndexFrame = -1;
+let _skillSlotIndexSrc = null;
+let _adaptSig = '';
+const _NO_SKILLS = Object.freeze([]);
+let _adaptOut = null;
+let _skillSlotIndexCount = -1;
+const _skillSlotNames = new Map();
+const _skillMinionSlots = new Set();
 let _cooldownsCache = null;
 let _cooldownsCacheFrame = -1;
-let _nearbyMonstersCache = null;
-let _nearbyMonstersCacheFrame = -1;
-let _nearbyDeployCache = null;
-let _nearbyDeployCacheFrame = -1;
 
-// Alive monsters near the player (per-frame cached). Used by the 'nearby_monster_count'
-// condition to count a pack around the target. maxDistance is player-centred but generous
-// enough to include any monster near the (in-range) target.
+let _nearbyMonsCacheFrame = -1;
+let _nearbyMonsCache = [];
+let _nearbyDepsCacheFrame = -1;
+let _nearbyDepsCache = [];
+
+const rotationStore = createSafeStore({
+  path: ROTATIONS_FILE,
+  defaults: { default: [] },
+  debounceMs: 500,
+  validate: (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+    for (const key of Object.keys(v)) {
+      const list = v[key];
+      if (!Array.isArray(list)) continue;
+      for (const sk of list) {
+        if (sk && typeof sk === 'object' && 'enabled' in sk) sk.enabled = coerceScalarToDefaultType(sk.enabled, true);
+      }
+    }
+    return v;
+  },
+});
+
+function _publishChannelHold(untilMs) {
+  try {
+    POE2Cache.channelHoldActive = untilMs > 0;
+    POE2Cache.channelHoldUntil = untilMs || 0;
+  } catch (_) {}
+}
+
+const _rotationComboLedger = createComboLedger(4);
+
+export function getRotationComboLedger() {
+  return _rotationComboLedger;
+}
+
+const _lastRotationCastMeta = {
+  skillName: '',
+  skillKind: '',
+  useTimeMs: 0,
+  isSpell: false,
+  isChannel: false,
+  castAt: 0,
+  targetId: 0,
+};
+
+export function getLastRotationCastMeta() {
+  return _lastRotationCastMeta;
+}
+
+function resetPerMapTransientState() {
+  _consumedCorpseIds.clear();
+  _lastRotationCastMeta.skillName = '';
+  _lastRotationCastMeta.skillKind = '';
+  _lastRotationCastMeta.useTimeMs = 0;
+  _lastRotationCastMeta.isSpell = false;
+  _lastRotationCastMeta.isChannel = false;
+  _lastRotationCastMeta.castAt = 0;
+  _lastRotationCastMeta.targetId = 0;
+  if (_activeChannel) {
+    try {
+      sendStopAction();
+    } catch (_) {}
+    _activeChannel = null;
+  }
+  _publishChannelHold(0);
+  _activeSkillsCache = null;
+  _activeSkillsCacheFrame = -1;
+  _nativeSkillsCache = null;
+  _nativeSkillsCacheFrame = -1;
+  _adaptSig = '';
+  _adaptOut = null;
+  _skillSlotIndexSrc = null;
+  _cooldownsCache = null;
+  _cooldownsCacheFrame = -1;
+  _skillLookupCache.clear();
+  _skillLookupCacheFrame = -1;
+  _skillSlotIndexFrame = -1;
+  _nearbyMonsCache = [];
+  _nearbyMonsCacheFrame = -1;
+  _nearbyDepsCache = [];
+  _nearbyDepsCacheFrame = -1;
+  _entitySkillsCache = [];
+  _entitySkillsCacheAt = 0;
+  _buffAcQuery = null;
+  _buffAcHits = [];
+  _lastCastFrame = -1;
+  _lastGlobalCastAt = 0;
+  _rotStallHoldUntil = 0;
+  _rotStallWakeFrame = -1;
+  _rotTickAt = 0;
+  _rotTickGapEwma = 50;
+  _rotLastVitalPct = 100;
+  _rotLastStallWakeAt = 0;
+  _dodgeRollSkipLogged = false;
+  _autoFlowCacheSig = '';
+  resetBackwardLeapState();
+  _rotationComboLedger.reset();
+  const keys = Object.keys(_lastCastAt);
+  for (let i = 0; i < keys.length; i++) delete _lastCastAt[keys[i]];
+}
+
+if (POE2Cache && typeof POE2Cache.onAreaChange === 'function') {
+  POE2Cache.onAreaChange(() => {
+    resetPerMapTransientState();
+  });
+}
+onSessionReset(() => {
+  resetPerMapTransientState();
+});
+
+function resolveWeaponSetOf(skill) {
+  if (!skill) return 0;
+  if (skill.weaponSet === 1 || skill.weaponSet === 2) return skill.weaponSet;
+  if (Array.isArray(skill.packetBytes) && skill.packetBytes.length >= 4 && (skill.packetBytes[3] & 0xfe) === 0x40) {
+    return (skill.packetBytes[3] & 1) + 1;
+  }
+  return 0;
+}
+
+function _skillKey(skill) {
+  const base = (skill && (skill.grantedEffect || skill.skillName || skill.resolvedName || skill.name)) || '?';
+  const ws = resolveWeaponSetOf(skill);
+  return ws ? `${base}#ws${ws}` : base;
+}
+
+const CAST_SLOT_MIN_DURATION_SEC = 0.45;
+const CAST_SLOT_QUEUE_PROGRESS = 0.72;
+const CAST_SLOT_EXEMPT_ANIM_RX = /^(?:move|walk|run|idle|dodge|roll|movedaemon)|channel/i;
+
+export function ownLookup(map, key) {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+export const BACKWARD_LEAP_SKILL_ANIMATIONS = Object.freeze({
+  disengageplayer: 'HookOut',
+  disengage: 'HookOut',
+  escapeshotplayer: 'EscapeShot',
+  'escape shot': 'EscapeShot',
+  waveoffrostplayer: 'FreezingBackflip',
+  'wave of frost': 'FreezingBackflip',
+  frozenlocusplayer: 'OrbOfIce',
+  'frozen locus': 'OrbOfIce',
+  wingblastplayer: 'WingBlast',
+  'wing blast': 'WingBlast',
+  wolfcrossslashplayer: 'CrossSlash',
+  'cross slash': 'CrossSlash',
+});
+const BACKWARD_LEAP_ANIM_SET = new Set(Object.values(BACKWARD_LEAP_SKILL_ANIMATIONS).map((a) => a.toLowerCase()));
+const BACKWARD_LEAP_START_GRACE_MS = 260;
+const BACKWARD_LEAP_COMMIT_MAX_MS = 950;
+const BACKWARD_LEAP_LAND_QUEUE_MS = 120;
+const BACKWARD_LEAP_ABORT_ANIM_RX = /^(?:dodge|roll|takehit)/i;
+
+export const BACKWARD_LEAP_MIN_POOLED_PCT = 70;
+export const BACKWARD_LEAP_DROP_ABORT_PCT = 12;
+const BACKWARD_LEAP_CC_BUFF_IDS = new Set([
+  'frozen',
+  'cold_damage_and_freeze',
+  'sanctum_frozen',
+  'stun_display_buff',
+  'heavy_stun',
+  'heavy_stunned',
+  'petrified',
+  'petrification_statue_gaze',
+  'electrocuted',
+  'electrocute_display_buff',
+  'pinned',
+]);
+
+let _backwardLeapState = {
+  action: '',
+  pressAt: 0,
+  seenAt: 0,
+  lastLateAt: 0,
+  landedAt: 0,
+  pressPoolPct: -1,
+};
+
+function computePlayerPooledPct(player) {
+  if (!player) return -1;
+  const hpMax = Math.max(0, Number(player.healthMax) || 0);
+  const esMax = Math.max(0, Number(player.esMax) || 0);
+  const totalMax = hpMax + esMax;
+  if (totalMax <= 0) return -1;
+  const hpCur = Math.max(0, Number(player.healthCurrent ?? hpMax) || 0);
+  const esCur = Math.max(0, Number(player.esCurrent ?? esMax) || 0);
+  return ((hpCur + esCur) / totalMax) * 100;
+}
+
+function isRotationWorldSafe() {
+  if (POE2Cache.inLoadingTransition) return false;
+  const api = POE2Cache.getRawPOE2();
+  if (api && !isInGameMemorySafe(api)) return false;
+  const areaInfo = POE2Cache.getAreaInfo();
+  if (areaInfo && areaInfo.isLoaded === false) return false;
+  return true;
+}
+
+function hasPlayerCrowdControlBuff(player) {
+  const buffs = Array.isArray(player?.buffs) ? player.buffs : null;
+  if (!buffs || buffs.length === 0) return false;
+  const freezeImmune = hasFreezeImmunityStat(player, POE2Cache) || hasFreezeImmunityBuff(buffs);
+  for (let i = 0; i < buffs.length; i++) {
+    const entry = buffs[i];
+    if (entry && entry.buffType === 4) continue;
+    const raw = String(entry?.name || entry?.id || '')
+      .trim()
+      .toLowerCase();
+    if (!raw) continue;
+    const slashIdx = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+    const base = slashIdx >= 0 ? raw.slice(slashIdx + 1) : raw;
+    if (freezeImmune && (base === 'frozen' || base === 'cold_damage_and_freeze' || base === 'sanctum_frozen')) {
+      continue;
+    }
+    if (BACKWARD_LEAP_CC_BUFF_IDS.has(base)) return true;
+  }
+  return false;
+}
+
+function _isPlayerActionBlocked(player) {
+  if (!player) return 'gated';
+  if (
+    player.isAlive === false ||
+    player.isDead === true ||
+    (Number.isFinite(player.healthMax) &&
+      player.healthMax > 0 &&
+      player.healthCurrent != null &&
+      Number(player.healthCurrent) <= 0)
+  ) {
+    return 'dead';
+  }
+  if (hasCursorItem()) return 'cursor-held';
+  if (hasPlayerCrowdControlBuff(player)) return 'hard-cc';
+  return '';
+}
+
+function _isTargetInvulnerable(target) {
+  if (!target) return false;
+  if (target.cannotBeDamaged === true || target.cannotBeDamagedByNonPlayer === true || target.isTargetable === false) {
+    return true;
+  }
+  const buffs = Array.isArray(target.buffs) ? target.buffs : null;
+  if (!buffs || buffs.length === 0) return false;
+  for (let i = 0; i < buffs.length; i++) {
+    const entry = buffs[i];
+    if (entry && entry.buffType === 4) continue;
+    const bn = String(typeof entry === 'string' ? entry : entry?.name || '');
+    if (bn && TARGET_INVULN_BUFF_RX.test(bn)) return true;
+  }
+  return false;
+}
+
+export function resetBackwardLeapState() {
+  _backwardLeapState = { action: '', pressAt: 0, seenAt: 0, lastLateAt: 0, landedAt: 0, pressPoolPct: -1 };
+}
+
+export function matchBackwardLeapSkill(skillOrName) {
+  if (!skillOrName) return '';
+  if (typeof skillOrName === 'string') {
+    const key = skillOrName.trim().toLowerCase();
+    return key ? ownLookup(BACKWARD_LEAP_SKILL_ANIMATIONS, key) || '' : '';
+  }
+  const fields = [skillOrName.grantedEffect, skillOrName.skillName, skillOrName.resolvedName, skillOrName.name];
+  for (let i = 0; i < fields.length; i++) {
+    const raw = fields[i];
+    if (typeof raw !== 'string') continue;
+    const key = raw.trim().toLowerCase();
+    if (key && ownLookup(BACKWARD_LEAP_SKILL_ANIMATIONS, key)) {
+      return ownLookup(BACKWARD_LEAP_SKILL_ANIMATIONS, key);
+    }
+  }
+  return '';
+}
+
+export function recordBackwardLeapCast(skillOrName, now = Date.now(), player = null) {
+  const anim = matchBackwardLeapSkill(skillOrName);
+  if (!anim) return false;
+  const p = player || (typeof POE2Cache?.getLocalPlayer === 'function' ? POE2Cache.getLocalPlayer() : null);
+  _backwardLeapState = {
+    action: anim,
+    pressAt: Number.isFinite(now) ? now : Date.now(),
+    seenAt: 0,
+    lastLateAt: 0,
+    landedAt: 0,
+    pressPoolPct: computePlayerPooledPct(p),
+  };
+  return true;
+}
+
+export function isBackwardLeapHoldingMove(player, now = Date.now()) {
+  if (!player) return false;
+  if (POE2Cache?.inLoadingTransition) {
+    resetBackwardLeapState();
+    return false;
+  }
+  const hpMax = Number(player.healthMax) || 0;
+  const hpCur = player.healthCurrent == null ? NaN : Number(player.healthCurrent);
+  if (player.isAlive === false || player.isDead === true || (hpMax > 0 && Number.isFinite(hpCur) && hpCur <= 0)) {
+    resetBackwardLeapState();
+    return false;
+  }
+  const pooledPct = computePlayerPooledPct(player);
+  if (
+    pooledPct >= 0 &&
+    (pooledPct < BACKWARD_LEAP_MIN_POOLED_PCT ||
+      (_backwardLeapState.pressPoolPct > 0 &&
+        _backwardLeapState.pressPoolPct - pooledPct >= BACKWARD_LEAP_DROP_ABORT_PCT))
+  ) {
+    resetBackwardLeapState();
+    return false;
+  }
+  if (hasPlayerCrowdControlBuff(player)) {
+    resetBackwardLeapState();
+    return false;
+  }
+  const rawAct = String(player.actionSkillName || player.currentActionName || player.animationName || '').trim();
+  const actLow = rawAct.toLowerCase();
+  const casting = player.hasActiveAction === true;
+  const dur = Number(player.animationDuration);
+  const prog = Number(player.animationProgress);
+  const hasFrac = Number.isFinite(dur) && dur > 0 && Number.isFinite(prog) && prog >= 0;
+  const frac = hasFrac ? prog / dur : 0;
+
+  if (actLow && BACKWARD_LEAP_ABORT_ANIM_RX.test(actLow)) {
+    resetBackwardLeapState();
+    return false;
+  }
+
+  const st = _backwardLeapState;
+  if (st.action) {
+    const age = now - st.pressAt;
+    if (age < 0 || age >= BACKWARD_LEAP_START_GRACE_MS + BACKWARD_LEAP_COMMIT_MAX_MS) {
+      resetBackwardLeapState();
+    } else if (st.landedAt > 0) {
+      if (!casting && (!actLow || actLow === 'idle') && now - st.landedAt < BACKWARD_LEAP_LAND_QUEUE_MS) {
+        return true;
+      }
+      resetBackwardLeapState();
+    } else if (casting && actLow === st.action.toLowerCase()) {
+      st.seenAt = now;
+      if (hasFrac && frac >= CAST_SLOT_QUEUE_PROGRESS && frac <= 1.05) {
+        st.lastLateAt = now;
+      }
+      return true;
+    } else if (st.seenAt > 0) {
+      if (
+        !casting &&
+        (!actLow || actLow === 'idle') &&
+        st.lastLateAt > 0 &&
+        now - st.seenAt <= BACKWARD_LEAP_START_GRACE_MS
+      ) {
+        st.landedAt = now;
+        return true;
+      }
+      resetBackwardLeapState();
+    } else if (age < BACKWARD_LEAP_START_GRACE_MS) {
+      return true;
+    } else {
+      resetBackwardLeapState();
+    }
+  }
+
+  if (casting && actLow && BACKWARD_LEAP_ANIM_SET.has(actLow)) {
+    if (!hasFrac || frac < 0.96) return true;
+  }
+  return false;
+}
+
+export function isCastSlotBusy(player, queueProgress = CAST_SLOT_QUEUE_PROGRESS) {
+  if (!player || player.hasActiveAction !== true) return false;
+  const dur = Number(player.animationDuration);
+  const prog = Number(player.animationProgress);
+  if (!Number.isFinite(dur) || dur < CAST_SLOT_MIN_DURATION_SEC) return false;
+  if (!Number.isFinite(prog) || prog < 0) return false;
+  const act = String(player.actionSkillName || player.currentActionName || player.animationName || '');
+  if (act && CAST_SLOT_EXEMPT_ANIM_RX.test(act)) return false;
+  const threshold = Number.isFinite(Number(queueProgress))
+    ? Math.max(0.3, Math.min(0.95, Number(queueProgress)))
+    : CAST_SLOT_QUEUE_PROGRESS;
+  const frac = prog / dur;
+  return frac >= 0 && frac < threshold;
+}
+
+function _skillIntervalMs(skill, baseMinGapMs = GLOBAL_MIN_CAST_GAP_MS) {
+  const c = skill && skill.conditions && skill.conditions.find((x) => x && x.type === 'cast_interval_ms');
+  const v = c ? parseFloat(c.value) : 0;
+  const castMs = Number(skill?.spellCastTimeMs) || 0;
+  const castFloor = castMs > 0 ? Math.round(castMs * CAST_SLOT_QUEUE_PROGRESS) : 0;
+  return Math.max(baseMinGapMs, v || 0, castFloor);
+}
+
+export function markCorpseConsumed(entityId, now = Date.now()) {
+  if (!entityId) return;
+  _consumedCorpseIds.set(entityId, now + CONSUMED_CORPSE_TTL_MS);
+  if (_consumedCorpseIds.size > 256) {
+    for (const [id, exp] of _consumedCorpseIds) {
+      if (exp <= now) _consumedCorpseIds.delete(id);
+    }
+    if (_consumedCorpseIds.size > 256) {
+      for (const id of _consumedCorpseIds.keys()) {
+        _consumedCorpseIds.delete(id);
+        if (_consumedCorpseIds.size <= 256) break;
+      }
+    }
+  }
+}
+
+export function isCorpseConsumed(entityId, now = Date.now()) {
+  const exp = _consumedCorpseIds.get(entityId);
+  if (!exp) return false;
+  if (exp <= now) {
+    _consumedCorpseIds.delete(entityId);
+    return false;
+  }
+  return true;
+}
+
+export function lastNoFireReason() {
+  return _lastNoFireReason;
+}
+
+function isValidHostileMonsterTarget(e) {
+  if (!e || e.isLocalPlayer) return false;
+  if (e.entityType && e.entityType !== 'Monster') return false;
+  if (e.isAlive === false || e.isDead === true) return false;
+  if (
+    e.isTargetable === false ||
+    e.isFriendly === true ||
+    e.isHostile === false ||
+    e.isAllied === true ||
+    e.isMine === true ||
+    e.entityType === 'MonsterFriendly' ||
+    e.entitySubtype === 'MonsterFriendly' ||
+    e.reaction === 1 ||
+    e.cannotBeDamaged === true ||
+    e.cannotBeDamagedByNonPlayer === true ||
+    e.isHiddenMonster === true
+  ) {
+    return false;
+  }
+  if (isPassiveBoneWallEntity(e)) return false;
+  if (isEncounterDaemonEntity(e)) return false;
+  if (Number.isFinite(e.healthMax) && e.healthMax > 0 && Number.isFinite(e.healthCurrent) && e.healthCurrent <= 0) {
+    return false;
+  }
+  return true;
+}
+
 function getNearbyMonsters() {
   const frame = POE2Cache.getFrameNumber();
-  if (_nearbyMonstersCacheFrame === frame) return _nearbyMonstersCache || [];
-  let list = [];
-  try {
-    list = poe2.getEntities({ monstersOnly: true, lightweight: true, maxDistance: 250 }) || [];
-  } catch (e) { list = []; }
-  _nearbyMonstersCache = list;
-  _nearbyMonstersCacheFrame = frame;
-  return list;
+  if (frame > 0 && _nearbyMonsCacheFrame === frame) return _nearbyMonsCache;
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.gridX) || !Number.isFinite(player.gridY)) return [];
+  const hostiles = typeof POE2Cache.getHostileMonsters === 'function' ? POE2Cache.getHostileMonsters(250) : null;
+  const shared = !hostiles || hostiles.length === 0 ? POE2Cache.getSharedEntities() || [] : [];
+  const source =
+    hostiles && hostiles.length > 0
+      ? hostiles
+      : (shared.length >= 128 || shared.length === 0) && typeof POE2Cache.getEntities === 'function'
+        ? POE2Cache.getEntities({ monstersOnly: true, aliveOnly: true, lightweight: true, maxDistance: 250 }) || shared
+        : shared;
+  const r2 = 250 * 250;
+  const out = [];
+  for (let i = 0; i < source.length; i++) {
+    const e = source[i];
+    if (!e || e.entityType !== 'Monster' || !e.isAlive || e.isDead === true || !e.isHostile) continue;
+    if (isPassiveBoneWallEntity(e)) continue;
+    if (
+      e.isTargetable === false ||
+      e.isFriendly === true ||
+      e.isAllied === true ||
+      e.isMine === true ||
+      e.entityType === 'MonsterFriendly' ||
+      e.entitySubtype === 'MonsterFriendly' ||
+      e.reaction === 1
+    ) {
+      continue;
+    }
+    if (e.cannotBeDamaged === true || e.cannotBeDamagedByNonPlayer === true || e.isHiddenMonster === true) continue;
+    if (isEncounterDaemonEntity(e)) continue;
+    if (Number.isFinite(e.healthMax) && e.healthMax > 0 && Number.isFinite(e.healthCurrent) && e.healthCurrent <= 0) {
+      continue;
+    }
+    if (!Number.isFinite(e.gridX) || !Number.isFinite(e.gridY)) continue;
+    const dx = e.gridX - player.gridX;
+    const dy = e.gridY - player.gridY;
+    if (dx * dx + dy * dy <= r2) out.push(e);
+  }
+  _nearbyMonsCache = out;
+  _nearbyMonsCacheFrame = frame;
+  return out;
 }
 
-// Non-monster entities near the player (per-frame cached) for the 'nearby_deployable_count'
-// condition — counts your placed objects/NPCs by metadata-path substring (e.g. "TornadoShotTornado",
-// "LightningRod"). monstersOnly is OFF so NPC/object-typed deployables are included (the deployed
-// tornado reads as type NPC); lightweight + bounded distance keeps it cheap, and it only runs when a
-// skill actually carries this condition. Solo-only assumption: every match is yours (no owner check),
-// same as SkillFlow counting LightningRod entities without ownership.
 function getNearbyDeployables() {
   const frame = POE2Cache.getFrameNumber();
-  if (_nearbyDeployCacheFrame === frame) return _nearbyDeployCache || [];
-  let list = [];
-  try {
-    list = poe2.getEntities({ lightweight: true, maxDistance: 200 }) || [];
-  } catch (e) { list = []; }
-  _nearbyDeployCache = list;
-  _nearbyDeployCacheFrame = frame;
-  return list;
+  if (frame > 0 && _nearbyDepsCacheFrame === frame) return _nearbyDepsCache;
+  const shared = POE2Cache.getSharedEntities() || [];
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.gridX) || !Number.isFinite(player.gridY)) return [];
+  const r2 = 200 * 200;
+  const out = [];
+  for (let i = 0; i < shared.length; i++) {
+    const e = shared[i];
+    if (!e || e.isLocalPlayer) continue;
+    if (!Number.isFinite(e.gridX) || !Number.isFinite(e.gridY)) continue;
+    const dx = e.gridX - player.gridX;
+    const dy = e.gridY - player.gridY;
+    if (dx * dx + dy * dy <= r2) out.push(e);
+  }
+  _nearbyDepsCache = out;
+  _nearbyDepsCacheFrame = frame;
+  return out;
 }
 
-/**
- * Get the player's active skills from Actor component (per-frame cached)
- */
-function getActiveSkills() {
+function _nativeSkillSig(list) {
+  let sig = '';
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (!s) {
+      sig += '~';
+      continue;
+    }
+    const pb = s.packetBytes;
+    sig +=
+      (s.skillPtr || s.ptr || 0) +
+      ',' +
+      (s.skillInfoPtr || 0) +
+      ',' +
+      s.typeId +
+      ',' +
+      s.packetData +
+      ',' +
+      s.packetId +
+      ',' +
+      s.skillSlot +
+      ',' +
+      s.slot +
+      ',' +
+      s.skillLevel +
+      ',' +
+      s.weaponSet +
+      ',' +
+      s.hasSkillInfo +
+      ',' +
+      s.skillName +
+      ',' +
+      s.name +
+      ',' +
+      s.resolvedName +
+      ',' +
+      s.grantedEffect +
+      ',' +
+      s.skillType +
+      ',' +
+      s.kind +
+      ',' +
+      s.typeMarker +
+      ',' +
+      (Array.isArray(pb) ? pb[0] + '.' + pb[1] + '.' + pb[2] + '.' + pb[3] + '.' + pb.length : '-') +
+      ',' +
+      s.useTime +
+      ',' +
+      s.isReady +
+      ',' +
+      s.canUse +
+      ',' +
+      s.isBlocked +
+      ',' +
+      s.isDisabled +
+      ';';
+  }
+  return sig;
+}
+
+export function adaptNativeSkillsCached(nativeList) {
+  if (!Array.isArray(nativeList)) return adaptNativeSkills(nativeList);
+  const sig = _nativeSkillSig(nativeList);
+  if (_adaptOut !== null && sig === _adaptSig) return _adaptOut;
+  _adaptOut = adaptNativeSkills(nativeList);
+  _adaptSig = sig;
+  return _adaptOut;
+}
+
+export function adaptNativeSkills(nativeList) {
+  const out = [];
+  if (!Array.isArray(nativeList)) return out;
+  for (let i = 0; i < nativeList.length; i++) {
+    const s = nativeList[i];
+    if (!s) continue;
+    const hasExistingPb = Array.isArray(s.packetBytes) && s.packetBytes.length >= 4;
+    const rawPd = s.packetData !== undefined && s.packetData !== null ? s.packetData : s.packetId;
+    const hasPd = rawPd !== undefined && rawPd !== null && Number.isFinite(Number(rawPd));
+    const pd = hasPd ? Number(rawPd) >>> 0 : 0;
+    const slotNum = s.skillSlot !== undefined ? Number(s.skillSlot) : s.slot !== undefined ? Number(s.slot) : undefined;
+    const hasSlot = slotNum !== undefined && Number.isFinite(slotNum);
+    let b0;
+    let b1;
+    let b2;
+    let b3;
+    let ws;
+    if (hasExistingPb) {
+      const ex0 = Number(s.packetBytes[0]) & 0xff;
+      b0 = ex0 === 0x85 ? 0x86 : ex0;
+      b1 = Number(s.packetBytes[1]) & 0xff;
+      b2 = Number(s.packetBytes[2]) & 0xff;
+      b3 = Number(s.packetBytes[3]) & 0xff;
+      ws = s.weaponSet === 1 || s.weaponSet === 2 ? s.weaponSet : (b3 & 0xfe) === 0x40 ? (b3 & 1) + 1 : 1;
+    } else {
+      const rawB0 = hasPd ? (pd >>> 24) & 0xff : (s.typeMarker !== undefined ? Number(s.typeMarker) : 0x86) & 0xff;
+      b0 = rawB0 === 0x85 ? 0x86 : rawB0 === 0 && !hasPd ? 0x86 : rawB0;
+      b1 = hasPd ? (pd >>> 16) & 0xff : (hasSlot ? slotNum : 0) & 0xff;
+      b2 = hasPd ? (pd >>> 8) & 0xff : 0x00;
+      const rawB3 = hasPd ? pd & 0xff : undefined;
+      ws =
+        s.weaponSet === 1 || s.weaponSet === 2
+          ? s.weaponSet
+          : rawB3 !== undefined && (rawB3 & 0xfe) === 0x40
+            ? (rawB3 & 1) + 1
+            : 1;
+      b3 = rawB3 !== undefined ? rawB3 : 0x40 | ((ws - 1) & 1);
+    }
+    const primaryName = String(s.skillName || s.name || s.resolvedName || '');
+    const resolvedName = String(s.resolvedName || s.skillName || s.name || '');
+    const grantedEffect = String(s.grantedEffect || '');
+    out.push({
+      skillPtr: s.skillPtr || s.ptr || 0,
+      skillInfoPtr: s.skillInfoPtr || 0,
+      typeId: Number(s.typeId) || 0,
+      packetId: hasPd ? pd : ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0,
+      skillSlot: hasSlot ? slotNum : b1,
+      skillLevel: Number.isFinite(Number(s.skillLevel)) ? Number(s.skillLevel) : 0,
+      weaponSet: ws,
+      hasSkillInfo: Boolean(primaryName || grantedEffect || s.hasSkillInfo),
+      skillName: primaryName,
+      skillType: String(s.skillType || s.kind || ''),
+      grantedEffect,
+      resolvedName,
+      packetBytes: [b0, b1, b2, b3],
+      useTime: Number.isFinite(Number(s.useTime)) && Number(s.useTime) > 0 ? Number(s.useTime) : 0,
+      isReady: s.isReady,
+      canUse: s.canUse,
+      isBlocked: s.isBlocked,
+      isDisabled: s.isDisabled,
+    });
+  }
+  return out;
+}
+
+function _getNativeSkills(player = null) {
+  if (POE2Cache.inLoadingTransition) return [];
+  const api = POE2Cache.getRawPOE2();
+  if (!api || !isInGameMemorySafe(api)) return [];
+  const areaInfo = POE2Cache.getAreaInfo();
+  if (areaInfo && areaInfo.isLoaded === false) return [];
   const frame = POE2Cache.getFrameNumber();
-  if (_activeSkillsCacheFrame === frame) return _activeSkillsCache || [];
+  if (frame > 0 && _nativeSkillsCacheFrame === frame && _nativeSkillsCache !== null) {
+    return _nativeSkillsCache;
+  }
+  const pl = player || POE2Cache.getLocalPlayer();
+  if (!pl) return [];
+  const actorPtr = Number(pl.actorComponentPtr) || 0;
+  if (!isUserPtr(actorPtr)) return [];
+  let adapted = _NO_SKILLS;
+  try {
+    const raw =
+      typeof POE2Cache.getActorSkills === 'function'
+        ? POE2Cache.getActorSkills(actorPtr)
+        : typeof api.getSkills === 'function'
+          ? api.getSkills(actorPtr)
+          : [];
+    if (Array.isArray(raw) && raw.length > 0) {
+      adapted = adaptNativeSkillsCached(raw);
+    }
+  } catch (_) {
+    adapted = _NO_SKILLS;
+  }
+  _nativeSkillsCache = adapted;
+  _nativeSkillsCacheFrame = frame;
+  return adapted;
+}
+
+function getActiveSkills() {
+  if (!isRotationWorldSafe()) return [];
+  const frame = POE2Cache.getFrameNumber();
+  if (frame > 0 && _activeSkillsCacheFrame === frame && _activeSkillsCache !== null) {
+    return _activeSkillsCache;
+  }
   const player = POE2Cache.getLocalPlayer();
-  _activeSkillsCache = (player && player.activeSkills) || [];
+  let skills =
+    player && Array.isArray(player.activeSkills) && player.activeSkills.length > 0 ? player.activeSkills : null;
+
+  if (skills) {
+    let needsAdapt = false;
+    for (let i = 0; i < skills.length; i++) {
+      const s = skills[i];
+      if (s && (!Array.isArray(s.packetBytes) || s.packetBytes.length < 4)) {
+        needsAdapt = true;
+        break;
+      }
+    }
+    if (needsAdapt) {
+      skills = adaptNativeSkillsCached(skills);
+    }
+  }
+
+  if (!skills && player) {
+    const nativeAdapted = _getNativeSkills(player);
+    if (nativeAdapted.length > 0) skills = nativeAdapted;
+  }
+
+  _activeSkillsCache = skills || _NO_SKILLS;
   _activeSkillsCacheFrame = frame;
   return _activeSkillsCache;
 }
 
-/**
- * Find a skill by name in active skills (case-insensitive partial match)
- * Checks both skillName (from memory) and resolvedName (from TypeID hash)
- * Memoized per-frame on the skill-name key.
- */
-function findSkillByName(skillName) {
-  if (!skillName) return null;
+function getActiveWeaponSetHint(player) {
+  if (!player && !isRotationWorldSafe()) return 0;
+  const pl = player || POE2Cache.getLocalPlayer();
+  if (pl && Number.isFinite(pl.currentWeaponIndex)) {
+    return (pl.currentWeaponIndex & 1) + 1;
+  }
+  if (pl && (pl.activeWeaponSet === 1 || pl.activeWeaponSet === 2)) {
+    return pl.activeWeaponSet;
+  }
+  const skills = getActiveSkills();
+  let hasWs1 = false;
+  let hasWs2 = false;
+  for (let i = 0; i < skills.length; i++) {
+    const ws = resolveWeaponSetOf(skills[i]);
+    if (ws === 1) hasWs1 = true;
+    else if (ws === 2) hasWs2 = true;
+  }
+  if (hasWs1 && !hasWs2) return 1;
+  if (hasWs2 && !hasWs1) return 2;
+  return 0;
+}
+
+export function migrateSkillEntry(entry) {
+  if (!entry || typeof entry !== 'object') return entry;
+  const out = { ...entry };
+  if (Array.isArray(out.packetBytes) && out.packetBytes.length >= 4) {
+    const wsIdx = (out.weaponSet ? out.weaponSet - 1 : out.packetBytes[3] & 1) & 1;
+    out.packetBytes = normalizeSkillBytes(out.packetBytes, wsIdx);
+  }
+  if (!out.schemaVersion || out.schemaVersion < 2) {
+    const sn = String(out.skillName || '').trim();
+    const rn = String(out.resolvedName || '').trim();
+    const key = (sn || rn).toLowerCase();
+    if (key && ownLookup(SKILL_RENAME_MIGRATION_MAP, key)) {
+      out.legacySkillName = sn || rn;
+      out.skillName = ownLookup(SKILL_RENAME_MIGRATION_MAP, key);
+      out.name = out.name === out.legacySkillName ? out.skillName : out.name;
+    }
+    if (key && ownLookup(SWAPPED_SKILL_ALIASES, key) && !out.grantedEffect) {
+      out.needsConfirm1_0 = true;
+    }
+    out.schemaVersion = 2;
+  }
+  return out;
+}
+
+function ensureSkillSlotIndex(skills, frame) {
+  if (
+    _skillSlotIndexCount === skills.length &&
+    ((frame > 0 && _skillSlotIndexFrame === frame) || (skills === _skillSlotIndexSrc && skills === _adaptOut))
+  ) {
+    _skillSlotIndexFrame = frame;
+    return;
+  }
+  _skillSlotIndexSrc = skills;
+  for (const set of _skillSlotNames.values()) set.clear();
+  if (_skillSlotNames.size > 64) _skillSlotNames.clear();
+  _skillMinionSlots.clear();
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i];
+    if (!s) continue;
+    const slotKey = `${resolveWeaponSetOf(s) || s.weaponSet || 1}:${s.skillSlot}`;
+    const isHotbar = s.packetBytes && (s.packetBytes[0] === 0x86 || s.packetBytes[0] === 0x85);
+    const nm = (s.skillName || s.resolvedName || '').toLowerCase();
+    if (isHotbar) {
+      let set = _skillSlotNames.get(slotKey);
+      if (!set) {
+        set = new Set();
+        _skillSlotNames.set(slotKey, set);
+      }
+      set.add(nm);
+    }
+    if (nm.startsWith('meta') || nm.includes('mirage') || nm.endsWith('spawn')) {
+      _skillMinionSlots.add(slotKey);
+    }
+  }
+  _skillSlotIndexFrame = frame;
+  _skillSlotIndexCount = skills.length;
+}
+
+const _FSB_GE = 0;
+const _FSB_SKILLNAME = 1;
+const _FSB_RESOLVED = 2;
+const _FSB_EITHER = 3;
+const _FSB_PREFIX = 4;
+const _FSB_TYPEID = 5;
+const _fsbMatches = [];
+const _fsbExactWs = [];
+
+function _fsbMatch(s, mode, arg) {
+  if (!s) return false;
+  switch (mode) {
+    case _FSB_GE:
+      return !!s.grantedEffect && s.grantedEffect.toLowerCase() === arg;
+    case _FSB_SKILLNAME:
+      return !!s.skillName && s.skillName.toLowerCase() === arg;
+    case _FSB_RESOLVED:
+      return !!s.resolvedName && s.resolvedName.toLowerCase() === arg;
+    case _FSB_EITHER:
+      return (
+        (!!s.skillName && s.skillName.toLowerCase() === arg) ||
+        (!!s.resolvedName && s.resolvedName.toLowerCase() === arg)
+      );
+    case _FSB_PREFIX:
+      return (
+        (!!s.skillName && s.skillName.toLowerCase().startsWith(arg)) ||
+        (!!s.resolvedName && s.resolvedName.toLowerCase().startsWith(arg))
+      );
+    case _FSB_TYPEID:
+      return s.typeId === arg;
+    default:
+      return false;
+  }
+}
+
+function _fsbIsHotbar(s) {
+  return !!(s && s.packetBytes && (s.packetBytes[0] === 0x86 || s.packetBytes[0] === 0x85));
+}
+
+function _fsbSlotKey(s) {
+  return `${resolveWeaponSetOf(s) || s.weaponSet || 1}:${s.skillSlot}`;
+}
+
+function _fsbPickCore(arr) {
+  for (let i = 0; i < arr.length; i++) {
+    const s = arr[i];
+    if (!_fsbIsHotbar(s)) continue;
+    const set = _skillSlotNames.get(_fsbSlotKey(s));
+    if (set && set.size === 1) return s;
+  }
+  for (let i = 0; i < arr.length; i++) {
+    const s = arr[i];
+    if (_fsbIsHotbar(s) && !_skillMinionSlots.has(_fsbSlotKey(s))) return s;
+  }
+  for (let i = 0; i < arr.length; i++) if (_fsbIsHotbar(arr[i])) return arr[i];
+  return arr[0] || null;
+}
+
+function _fsbPick(skills, desiredWs, mode, arg) {
+  const arr = _fsbMatches;
+  arr.length = 0;
+  for (let i = 0; i < skills.length; i++) if (_fsbMatch(skills[i], mode, arg)) arr.push(skills[i]);
+  if (arr.length === 0) return null;
+  let found = null;
+  if (desiredWs === 1 || desiredWs === 2) {
+    const ex = _fsbExactWs;
+    ex.length = 0;
+    for (let i = 0; i < arr.length; i++) if (resolveWeaponSetOf(arr[i]) === desiredWs) ex.push(arr[i]);
+    if (ex.length > 0) found = _fsbPickCore(ex);
+    ex.length = 0;
+  }
+  if (!found) found = _fsbPickCore(arr);
+  arr.length = 0;
+  return found;
+}
+
+function findSkillByName(skillName, skillMeta = null) {
+  const desiredWs = resolveWeaponSetOf(skillMeta);
+  const baseKey =
+    skillMeta && skillMeta.grantedEffect
+      ? `ge:${skillMeta.grantedEffect}`
+      : skillName || (skillMeta && skillMeta.typeId ? `tid:${skillMeta.typeId}` : '');
+  if (!baseKey) return null;
+  const cacheKey = `${baseKey}|ws:${desiredWs}`;
+
   const frame = POE2Cache.getFrameNumber();
-  if (_skillLookupCacheFrame !== frame) {
+  if (frame === 0 || _skillLookupCacheFrame !== frame) {
     _skillLookupCache.clear();
     _skillLookupCacheFrame = frame;
   }
-  if (_skillLookupCache.has(skillName)) return _skillLookupCache.get(skillName);
+  if (frame > 0 && _skillLookupCache.has(cacheKey)) {
+    return _skillLookupCache.get(cacheKey);
+  }
 
   const skills = getActiveSkills();
-  const searchLower = skillName.toLowerCase();
-
-  // Hotbar skills carry packet marker 0x86 on 1.0 (0x85 before); see isHotbar below.
-  // Prefer the REAL hotbar cast (hotbar marker, slots 0-7) over meta / weapon-set / mirage-
-  // SOCKETED duplicates (marker 0x80, slot 128). Socketing a gem (e.g. Ice Shot) into Mirage
-  // Deadeye adds duplicate same-name skills that sort BEFORE the hotbar one; their 0x80 packet
-  // casts nothing, so a plain first-match grabbed the dead copy and the bot "stopped attacking".
-  // pick() takes the 0x85 match when present, else falls back to the first match (skills with
-  // unique names like DodgeRoll/Blink have a single match and are unaffected).
-  // GRANTED-COPY GUARD (2026-07-16, live-proven Blackicepee respec) -- STRUCTURAL, not name-based. A hotbar slot
-  // binds exactly ONE gem; minion/meta/triggered granted effects (a Mirage Archer's Ice Shot, a spawn, a crit-
-  // triggered mark) pile a DUPLICATE of the skill -- same 0x85 hotbar marker -- ONTO the gem's own slot. Casting
-  // that copy's packet ("use slot N") fires the GEM bound at slot N, not your skill -> success=true, no shot.
-  // (Respec added a Mirage Archer: "Ice Shot" then existed at the Mirage slot 0 -- shared with MetaMirageArcher +
-  // MirageArcherSpawn -- AND your real hotbar slot 1.) The real bind is the copy that OWNS its slot ALONE; a slot
-  // shared by differently-named 0x85 skills is a granted-copy container. No skill-name patterns -> any future minion
-  // type is handled the same way.
-  const key = s => s.weaponSet + ':' + s.skillSlot;
-  const isHotbar = s => s.packetBytes && (s.packetBytes[0] === 0x86 || s.packetBytes[0] === 0x85);
-  const slotNames = new Map();   // "ws:slot" -> Set of distinct hotbar skill names bound there
-  for (const s of skills) {
-    if (!isHotbar(s)) continue;
-    const k = key(s);
-    if (!slotNames.has(k)) slotNames.set(k, new Set());
-    slotNames.get(k).add((s.skillName || s.resolvedName || '').toLowerCase());
+  if (skills.length === 0) {
+    if (frame > 0) _skillLookupCache.set(cacheKey, null);
+    return null;
   }
-  // MINION-container slots host a granted-SUMMON gem (Mirage Archer/Deadeye etc.) that re-casts YOUR bar skills --
-  // the ONLY thing that piles a phantom same-name copy of a different gem's skill. A crit/cast-on-X TRIGGERED
-  // companion sits at YOUR real slot and is deliberately NOT treated as a container. This tiny name set is
-  // game-mechanic-general (not build-specific) and is used ONLY as the last-resort tiebreak below.
-  const minionSlots = new Set();
-  for (const s of skills) {
-    const nm = (s.skillName || s.resolvedName || '').toLowerCase();
-    if (nm.startsWith('meta') || nm.includes('mirage') || nm.endsWith('spawn')) minionSlots.add(key(s));
-  }
-  const ownsSlotAlone = s => isHotbar(s) && (slotNames.get(key(s)) || { size: 0 }).size === 1;   // clean bar bind (name-free)
-  const notMinionCopy = s => isHotbar(s) && !minionSlots.has(key(s));                             // shared-slot skill not on a minion's slot
-  const pick = (arr) => arr.find(ownsSlotAlone) || arr.find(notMinionCopy) || arr.find(isHotbar) || arr[0] || null;
+  ensureSkillSlotIndex(skills, frame);
 
-  // Tiers: exact skillName, exact resolvedName, partial skillName, partial resolvedName.
-  let found = pick(skills.filter(s => s.skillName && s.skillName.toLowerCase() === searchLower));
-  if (!found) found = pick(skills.filter(s => s.resolvedName && s.resolvedName.toLowerCase() === searchLower));
-  if (!found) found = pick(skills.filter(s => s.skillName && s.skillName.toLowerCase().includes(searchLower)));
-  if (!found) found = pick(skills.filter(s => s.resolvedName && s.resolvedName.toLowerCase().includes(searchLower)));
+  let found = null;
+  if (skillMeta && skillMeta.grantedEffect) {
+    found = _fsbPick(skills, desiredWs, _FSB_GE, String(skillMeta.grantedEffect).toLowerCase());
+  }
+
+  if (!found && skillName) {
+    const searchLower = String(skillName).toLowerCase();
+    found = _fsbPick(skills, desiredWs, _FSB_SKILLNAME, searchLower);
+    if (!found) found = _fsbPick(skills, desiredWs, _FSB_RESOLVED, searchLower);
+    if (!found && ownLookup(SKILL_RENAME_MIGRATION_MAP, searchLower)) {
+      const migratedLower = ownLookup(SKILL_RENAME_MIGRATION_MAP, searchLower).toLowerCase();
+      found = _fsbPick(skills, desiredWs, _FSB_EITHER, migratedLower);
+    }
+    if (!found && ownLookup(SWAPPED_SKILL_ALIASES, searchLower)) {
+      const aliases = ownLookup(SWAPPED_SKILL_ALIASES, searchLower);
+      for (let a = 0; a < aliases.length && !found; a++) {
+        found = _fsbPick(skills, desiredWs, _FSB_EITHER, aliases[a].toLowerCase());
+      }
+    }
+    if (!found) {
+      found = _fsbPick(skills, desiredWs, _FSB_PREFIX, `${searchLower} `);
+    }
+  }
+
+  if (!found && skillMeta && skillMeta.typeId) {
+    found = _fsbPick(skills, desiredWs, _FSB_TYPEID, skillMeta.typeId);
+  }
 
   const result = found || null;
-  _skillLookupCache.set(skillName, result);
+  if (frame > 0) _skillLookupCache.set(cacheKey, result);
   return result;
 }
 
-/**
- * Find the nearest dead entity (for corpse skills)
- * @param {number} maxDistance - Maximum distance to search
- * @returns {object|null} - Dead entity or null
- */
-function findNearestDeadEntity(maxDistance = 300) {
-  const player = poe2.getLocalPlayer();
-  if (!player || player.gridX === undefined) return null;
-  
-  // NEVER monstersOnly here: the C++ binding documents it as "typeFilter=Monster + aliveOnly + hostile", so it
-  // FORCES aliveOnly -- every row returns isAlive===true and the isAlive!==false test below then rejects all of
-  // them, so this can never return a corpse (corpse skills like Unearth simply never fired). Live 2026-08-15,
-  // same frame: monstersOnly -> 0 corpses, type:'Monster' -> 14 (nearest 13u, targetable).
-  // lightweight is fine: isAlive IS populated under it (verified 33/33 live).
-  const entities = poe2.getEntities({ maxDistance: maxDistance, type: 'Monster', lightweight: true });
-  let nearest = null;
-  let nearestDist = Infinity;
-  
-  for (const entity of entities) {
-    if (entity.isLocalPlayer) continue;
-    if (!entity.id || entity.id === 0) continue;
-    
-    // Check if entity is dead (isAlive === false and had health)
-    if (entity.isAlive !== false) continue;
-    
-    const dx = entity.gridX - player.gridX;
-    const dy = entity.gridY - player.gridY;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-    
-    if (dist < nearestDist) {
-      nearestDist = dist;
-      nearest = entity;
+export function checkEntityCorpseUsable(entity) {
+  if (!entity || (entity.isAlive !== false && entity.isDead !== true)) return false;
+  if (isCorpseConsumed(entity.id)) return false;
+  const api = POE2Cache.getRawPOE2();
+  const hasAddrProp = entity.address !== undefined && entity.address !== null;
+  if (hasAddrProp) {
+    if (!isUserPtr(entity.address)) return false;
+    if (api && typeof api.readMemory === 'function') {
+      if (POE2Cache.inLoadingTransition || !isInGameMemorySafe(api)) return false;
+      try {
+        const ed = r64(api, entity.address + OFFSETS.ENTITY.EntityData);
+        if (!isUserPtr(ed)) return false;
+        if (!isUsableCorpse(api, entity.address)) return false;
+      } catch (_) {
+        return false;
+      }
     }
   }
-  
-  return nearest;
-}
-
-/**
- * Find entity nearest to cursor position
- * @param {number} maxDistance - Maximum distance from player to consider
- * @returns {object|null} - Entity nearest to cursor or null
- */
-function findEntityNearestToCursor(maxDistance = 500) {
-  const player = poe2.getLocalPlayer();
-  if (!player || player.worldX === undefined) return null;
-  
-  const mousePos = ImGui.getMousePos();
-  // Use lightweight mode - we don't need WorldItem data for cursor targeting
-  const entities = poe2.getEntities({ maxDistance: maxDistance, lightweight: true });
-  
-  let nearest = null;
-  let nearestScreenDist = Infinity;
-  
-  for (const entity of entities) {
-    if (entity.isLocalPlayer) continue;
-    if (!entity.id || entity.id === 0) continue;
-    if (!entity.worldX) continue;
-    
-    // Convert entity world position to screen position
-    const entityScreen = poe2.worldToScreen(entity.worldX, entity.worldY, entity.worldZ || 0);
-    if (!entityScreen || !entityScreen.visible) continue;
-    
-    // Calculate screen distance from cursor to entity
-    const screenDx = mousePos.x - entityScreen.x;
-    const screenDy = mousePos.y - entityScreen.y;
-    const screenDist = Math.sqrt(screenDx * screenDx + screenDy * screenDy);
-    
-    if (screenDist < nearestScreenDist) {
-      nearestScreenDist = screenDist;
-      nearest = entity;
-    }
-  }
-  
-  return nearest;
-}
-
-/**
- * Find entity nearest to cursor position (alive only)
- * @param {number} maxDistance - Maximum distance from player to consider
- * @returns {object|null} - Alive entity nearest to cursor or null
- */
-function findAliveEntityNearestToCursor(maxDistance = 500) {
-  const player = poe2.getLocalPlayer();
-  if (!player || player.worldX === undefined) return null;
-  
-  const mousePos = ImGui.getMousePos();
-  // Use lightweight mode - we don't need WorldItem data for cursor targeting
-  const entities = poe2.getEntities({ maxDistance: maxDistance, lightweight: true });
-  
-  let nearest = null;
-  let nearestScreenDist = Infinity;
-  
-  for (const entity of entities) {
-    if (entity.isLocalPlayer) continue;
-    if (!entity.id || entity.id === 0) continue;
-    if (!entity.worldX) continue;
-    if (entity.isAlive === false) continue;  // Skip dead entities
-    
-    // Convert entity world position to screen position
-    const entityScreen = poe2.worldToScreen(entity.worldX, entity.worldY, entity.worldZ || 0);
-    if (!entityScreen || !entityScreen.visible) continue;
-    
-    // Calculate screen distance from cursor to entity
-    const screenDx = mousePos.x - entityScreen.x;
-    const screenDy = mousePos.y - entityScreen.y;
-    const screenDist = Math.sqrt(screenDx * screenDx + screenDy * screenDy);
-    
-    if (screenDist < nearestScreenDist) {
-      nearestScreenDist = screenDist;
-      nearest = entity;
-    }
-  }
-  
-  return nearest;
-}
-
-/**
- * Find dead entity nearest to cursor position (for corpse skills)
- * @param {number} maxDistance - Maximum distance from player to consider
- * @returns {object|null} - Dead entity nearest to cursor or null
- */
-function findDeadEntityNearestToCursor(maxDistance = 500) {
-  const player = poe2.getLocalPlayer();
-  if (!player || player.worldX === undefined) return null;
-  
-  const mousePos = ImGui.getMousePos();
-  // NEVER monstersOnly here: the C++ binding documents it as "typeFilter=Monster + aliveOnly + hostile", so it
-  // FORCES aliveOnly -- every row returns isAlive===true and the isAlive!==false test below then rejects all of
-  // them, so this can never return a corpse (corpse skills like Unearth simply never fired). Live 2026-08-15,
-  // same frame: monstersOnly -> 0 corpses, type:'Monster' -> 14 (nearest 13u, targetable).
-  // lightweight is fine: isAlive IS populated under it (verified 33/33 live).
-  const entities = poe2.getEntities({ maxDistance: maxDistance, type: 'Monster', lightweight: true });
-  
-  let nearest = null;
-  let nearestScreenDist = Infinity;
-  
-  for (const entity of entities) {
-    if (entity.isLocalPlayer) continue;
-    if (!entity.id || entity.id === 0) continue;
-    if (!entity.worldX) continue;
-    if (entity.isAlive !== false) continue;  // Only dead entities
-    
-    // Convert entity world position to screen position
-    const entityScreen = poe2.worldToScreen(entity.worldX, entity.worldY, entity.worldZ || 0);
-    if (!entityScreen || !entityScreen.visible) continue;
-    
-    // Calculate screen distance from cursor to entity
-    const screenDx = mousePos.x - entityScreen.x;
-    const screenDy = mousePos.y - entityScreen.y;
-    const screenDist = Math.sqrt(screenDx * screenDx + screenDy * screenDy);
-    
-    if (screenDist < nearestScreenDist) {
-      nearestScreenDist = screenDist;
-      nearest = entity;
-    }
-  }
-  
-  return nearest;
-}
-
-/**
- * Build packet bytes for a skill from its name
- * Returns null if skill not found
- */
-function getSkillPacketByName(skillName) {
-  const skill = findSkillByName(skillName);
-  if (!skill || !skill.packetBytes) return null;
-  return skill.packetBytes;
-}
-
-// ============================================================================
-// PACKET BUILDING
-// ============================================================================
-
-/**
- * Build a skill packet for target-based skills
- * @param {number[]} packetBytes - The 4 skill identifier bytes [marker, slot, typeHi, typeLo]
- * @param {number} targetId - Entity ID to target (big-endian)
- */
-function buildTargetPacket(packetBytes, targetId, gridX, gridY) {
-  const bytes = [
-    0x01, 0xB7, 0x01,           // Opcode + header
-    packetBytes[0],             // Marker (0x85, etc.)
-    packetBytes[1],             // Slot
-    packetBytes[2],             // TypeID high
-    packetBytes[3],             // TypeID low
-    0x04, 0x00, 0xFF, 0x08,     // Flags
-    (targetId >> 24) & 0xFF,    // Target ID (big-endian)
-    (targetId >> 16) & 0xFF,
-    (targetId >> 8) & 0xFF,
-    targetId & 0xFF
-  ];
-  // 050b SUBPATCH: entity-targeted packets now require the target's INTEGER grid (BE u32)
-  // appended after the entity ID. Captured interact packet: [..][id BE][gridX BE][gridY BE]
-  // (e.g. id 0x3B, grid 0x605/0x25F = 1541/607, floored from 1541.5/607.5). Without the
-  // grid the server ignores the target. Pass undefined grid to keep the legacy short form.
-  if (gridX !== undefined && gridX !== null && gridY !== undefined && gridY !== null) {
-    const gx = Math.floor(gridX), gy = Math.floor(gridY);
-    bytes.push((gx >>> 24) & 0xFF, (gx >>> 16) & 0xFF, (gx >>> 8) & 0xFF, gx & 0xFF);
-    bytes.push((gy >>> 24) & 0xFF, (gy >>> 16) & 0xFF, (gy >>> 8) & 0xFF, gy & 0xFF);
-  }
-  return new Uint8Array(bytes);
-}
-
-/**
- * Build a skill packet for self-cast (no target)
- */
-function buildSelfPacket(packetBytes) {
-  return new Uint8Array([
-    0x01, 0xB7, 0x01,
-    packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3],
-    0x04, 0x00, 0xFF, 0x00      // Self-cast flags
-  ]);
-}
-
-/**
- * Build a skill packet for directional casting
- * @param {number[]} packetBytes - Skill identifier bytes
- * @param {number} deltaX - X offset
- * @param {number} deltaY - Y offset
- */
-function buildDirectionalPacket(packetBytes, deltaX, deltaY) {
-  // Convert to big-endian bytes
-  const xBytes = int32ToBytesBE(Math.round(deltaX));
-  const yBytes = int32ToBytesBE(Math.round(deltaY));
-  
-  return new Uint8Array([
-    0x01, 0xB7, 0x01,
-    packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3],
-    // byte[8] drifts between patches (0x00 on 1.0), and byte[10] differs by cast form
-    // (buildTargetPacket uses 04 00 FF 08), so do NOT unify them.
-    0x04, 0x00, 0xFF, 0x00,
-    ...xBytes,
-    ...yBytes
-  ]);
-}
-
-// ============================================================================
-// CHANNELING PACKETS (for Blink, Dodge Roll, etc.)
-// ============================================================================
-
-/**
- * Send channel start packet (02 E6 01 01)
- * Required before channeled/movement skills
- */
-function sendChannelStart() {
-  return poe2.sendPacket(new Uint8Array([0x03, 0x07, 0x01, 0x01]));
-}
-
-/**
- * Send channel end packet (02 E6 01 00)
- * Required after channeled/movement skills
- */
-function sendChannelEnd() {
-  return poe2.sendPacket(new Uint8Array([0x03, 0x07, 0x01, 0x00]));
-}
-
-/**
- * Send stop action packet (01 AC 01)
- */
-function sendStopAction() {
-  // 050b subpatch: stop-action opcode is 0x01 0xAA 0x01 (was 0xA3 here = the cast opcode, wrong).
-  return poe2.sendPacket(new Uint8Array([0x01, 0xBE, 0x01]));
-}
-
-/**
- * Build continuation packet (01 A8 01) for channeled skills (Blink, etc.)
- * Format: 01 A8 01 [int32 X BE] [int32 Y BE] [4 skill bytes]
- * @param {number[]} packetBytes - Skill identifier bytes
- * @param {number} deltaX - X offset
- * @param {number} deltaY - Y offset
- */
-function buildContinuationPacket(packetBytes, deltaX, deltaY) {
-  const xBytes = int32ToBytesBE(Math.round(deltaX));
-  const yBytes = int32ToBytesBE(Math.round(deltaY));
-  
-  return new Uint8Array([
-    0x01, 0xBA, 0x01,
-    ...xBytes,
-    ...yBytes,
-    packetBytes[0], packetBytes[1], packetBytes[2], packetBytes[3]
-  ]);
-}
-
-/**
- * Encode a signed integer as zigzag varint bytes (for movement input system)
- * Zigzag: (n << 1) ^ (n >> 31) maps signed to unsigned
- * Varint: 7 bits per byte, high bit = continuation
- */
-function encodeZigzagVarint(value) {
-  let zigzag = (value << 1) ^ (value >> 31);
-  zigzag = zigzag >>> 0;
-  
-  const bytes = [];
-  while (zigzag >= 0x80) {
-    bytes.push((zigzag & 0x7F) | 0x80);
-    zigzag >>>= 7;
-  }
-  bytes.push(zigzag & 0x7F);
-  return bytes;
-}
-
-/**
- * Build a sprint/movement continuation packet (00 5A 01)
- * Used for sprint and movement input, NOT for skill channeling.
- * Format: 00 5A 01 [varint X] [varint Y] 00 00 01
- * @param {number} deltaX - X offset 
- * @param {number} deltaY - Y offset
- */
-function buildMovementPacket(deltaX, deltaY) {
-  const xBytes = encodeZigzagVarint(Math.round(deltaX));
-  const yBytes = encodeZigzagVarint(Math.round(deltaY));
-  
-  return new Uint8Array([
-    0x00, 0x5A, 0x01,
-    ...xBytes,
-    ...yBytes,
-    0x00, 0x00, 0x01
-  ]);
-}
-
-/**
- * Build a movement stop packet (zero-coord movement input)
- * Format: 00 5A 01 00 00 00 00 00
- */
-function buildMovementStop() {
-  return new Uint8Array([0x00, 0x5A, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
-}
-
-/**
- * Execute a channeled skill (Blink, Dodge Roll, etc.)
- * Packet sequence (Jan 2026 update):
- *   02 E6 01 01                                       <- channel start
- *   01 90 01 [skill] 04 00 FF 00 [X BE] [Y BE]       <- directional main skill
- *   01 A8 01 [X BE] [Y BE] [skill]                    <- continuation (repeated)
- *   02 E6 01 00                                       <- channel end
- *   01 AC 01                                          <- stop action
- *
- * @param {number[]} packetBytes - Skill identifier bytes
- * @param {number} deltaX - X offset
- * @param {number} deltaY - Y offset
- * @param {number} continuationCount - Number of continuation packets (default 2)
- */
-function executeChanneledSkill(packetBytes, deltaX, deltaY, continuationCount = 2) {
-  // 1. Channel start
-  sendChannelStart();
-  
-  // 2. Main directional skill packet
-  const mainPacket = buildDirectionalPacket(packetBytes, deltaX, deltaY);
-  poe2.sendPacket(mainPacket);
-  
-  // 3. Continuation packets
-  const contPacket = buildContinuationPacket(packetBytes, deltaX, deltaY);
-  for (let i = 0; i < continuationCount; i++) {
-    poe2.sendPacket(contPacket);
-  }
-  
-  // 4. Channel end
-  sendChannelEnd();
-  
-  // 5. Stop action (comes AFTER channel end now)
-  sendStopAction();
-  
   return true;
 }
 
-/**
- * Calculate direction deltas from angle and distance
- */
-function angleToDeltas(angleDegrees, distance) {
-  // Handle zero distance - return zeros
-  if (distance === 0) {
-    return { dx: 0, dy: 0 };
+function findNearestDeadEntity(maxDistance = 300) {
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.gridX) || !Number.isFinite(player.gridY)) return null;
+
+  const entities = POE2Cache.getEntities({ maxDistance, type: 'Monster', lightweight: true }) || [];
+  const candidates = [];
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    if (
+      !entity ||
+      entity.isLocalPlayer ||
+      entity.isHiddenMonster === true ||
+      !isValidServerEntityId(entity.id) ||
+      (entity.isAlive !== false && entity.isDead !== true)
+    ) {
+      continue;
+    }
+    if (isCorpseConsumed(entity.id)) continue;
+    if (!Number.isFinite(entity.gridX) || !Number.isFinite(entity.gridY)) continue;
+    const dx = entity.gridX - player.gridX;
+    const dy = entity.gridY - player.gridY;
+    candidates.push({ entity, distSq: dx * dx + dy * dy });
   }
-  
-  const radians = angleDegrees * Math.PI / 180;
-  const screenX = Math.cos(radians);
-  const screenY = Math.sin(radians);
-  
-  // Convert screen to isometric
-  const isoX = screenX + screenY;
-  const isoY = -screenX + screenY;
-  
-  const magnitude = Math.sqrt(isoX * isoX + isoY * isoY);
-  const dx = Math.round((isoX / magnitude) * distance);
-  const dy = Math.round((isoY / magnitude) * distance);
-  
-  return { dx, dy };
+  candidates.sort((a, b) => a.distSq - b.distSq);
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (checkEntityCorpseUsable(candidates[i].entity)) {
+      return candidates[i].entity;
+    }
+  }
+  return null;
 }
 
-// ============================================================================
-// ROTATION STORAGE
-// ============================================================================
+const _rbProjOut = { x: 0, y: 0, visible: false };
+const _rbProj0 = { x: 0, y: 0, visible: false };
+const _rbProjX = { x: 0, y: 0, visible: false };
+const _rbProjY = { x: 0, y: 0, visible: false };
+
+function safeWorldToScreen(api, wx, wy, wz, out = null) {
+  if (!api || typeof api.worldToScreen !== 'function') return null;
+  if (POE2Cache.inLoadingTransition || !isInGameMemorySafe(api)) return null;
+  if (
+    typeof POE2Cache.projectWorldToScreen === 'function' &&
+    typeof POE2Cache.getRawPOE2 === 'function' &&
+    api === POE2Cache.getRawPOE2()
+  ) {
+    const hasMatrix =
+      typeof POE2Cache.getVerifiedProjectionMatrix === 'function' && Boolean(POE2Cache.getVerifiedProjectionMatrix());
+    if (hasMatrix) {
+      return out ? POE2Cache.projectWorldToScreen(wx, wy, wz, out) : POE2Cache.projectWorldToScreen(wx, wy, wz);
+    }
+  }
+  try {
+    return api.worldToScreen(wx, wy, wz);
+  } catch (_) {
+    return null;
+  }
+}
+
+function findEntityNearestToCursor(maxDistance = 500) {
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.worldX) || !Number.isFinite(player.worldY)) return null;
+  if (typeof ImGui === 'undefined' || typeof ImGui.getMousePos !== 'function') return null;
+  const mousePos = ImGui.getMousePos();
+  if (!mousePos || !Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return null;
+
+  const api = POE2Cache.getRawPOE2();
+  const entities =
+    maxDistance <= 220 && typeof POE2Cache.getHostileMonsters === 'function'
+      ? POE2Cache.getHostileMonsters(maxDistance) || []
+      : POE2Cache.getEntities({ maxDistance, monstersOnly: true, aliveOnly: true, lightweight: true }) || [];
+  let nearest = null;
+  let nearestScreenDist = Infinity;
+
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    if (!entity || !isValidServerEntityId(entity.id) || !isValidHostileMonsterTarget(entity)) continue;
+    if (!Number.isFinite(entity.worldX) || !Number.isFinite(entity.worldY)) continue;
+    const entityScreen = safeWorldToScreen(api, entity.worldX, entity.worldY, Number(entity.worldZ) || 0, _rbProjOut);
+    if (!entityScreen || !entityScreen.visible) continue;
+    const screenDist = Math.hypot(mousePos.x - entityScreen.x, mousePos.y - entityScreen.y);
+    if (screenDist < nearestScreenDist) {
+      nearestScreenDist = screenDist;
+      nearest = entity;
+    }
+  }
+  return nearest;
+}
+
+function findAliveEntityNearestToCursor(maxDistance = 500, cursorPosOverride = null) {
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.worldX) || !Number.isFinite(player.worldY)) return null;
+  const mousePos =
+    cursorPosOverride ||
+    (typeof ImGui !== 'undefined' && typeof ImGui.getMousePos === 'function' ? ImGui.getMousePos() : null);
+  if (!mousePos || !Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return null;
+
+  const api = POE2Cache.getRawPOE2();
+  const entities =
+    maxDistance <= 220 && typeof POE2Cache.getHostileMonsters === 'function'
+      ? POE2Cache.getHostileMonsters(maxDistance) || []
+      : POE2Cache.getEntities({ maxDistance, monstersOnly: true, aliveOnly: true, lightweight: true }) || [];
+  let nearest = null;
+  let nearestScreenDist = Infinity;
+
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    if (!entity || entity.isLocalPlayer || !isValidServerEntityId(entity.id)) continue;
+    if (!Number.isFinite(entity.worldX) || !Number.isFinite(entity.worldY)) continue;
+    if (
+      entity.isAlive === false ||
+      entity.isDead === true ||
+      isPassiveBoneWallEntity(entity) ||
+      entity.isTargetable === false ||
+      entity.isFriendly === true ||
+      entity.isHostile === false ||
+      entity.isAllied === true ||
+      entity.isMine === true ||
+      entity.entityType === 'MonsterFriendly' ||
+      entity.entitySubtype === 'MonsterFriendly' ||
+      entity.reaction === 1 ||
+      entity.cannotBeDamaged === true ||
+      entity.cannotBeDamagedByNonPlayer === true ||
+      entity.isHiddenMonster === true ||
+      isEncounterDaemonEntity(entity)
+    ) {
+      continue;
+    }
+    if (
+      Number.isFinite(entity.healthMax) &&
+      entity.healthMax > 0 &&
+      Number.isFinite(entity.healthCurrent) &&
+      entity.healthCurrent <= 0
+    ) {
+      continue;
+    }
+    const entityScreen = safeWorldToScreen(api, entity.worldX, entity.worldY, Number(entity.worldZ) || 0, _rbProjOut);
+    if (!entityScreen || !entityScreen.visible) continue;
+    const screenDist = Math.hypot(mousePos.x - entityScreen.x, mousePos.y - entityScreen.y);
+    if (screenDist < nearestScreenDist) {
+      nearestScreenDist = screenDist;
+      nearest = entity;
+    }
+  }
+  return nearest;
+}
+
+function findDeadEntityNearestToCursor(maxDistance = 500, cursorPosOverride = null) {
+  const player = POE2Cache.getLocalPlayer();
+  if (!player || !Number.isFinite(player.worldX) || !Number.isFinite(player.worldY)) return null;
+  const mousePos =
+    cursorPosOverride ||
+    (typeof ImGui !== 'undefined' && typeof ImGui.getMousePos === 'function' ? ImGui.getMousePos() : null);
+  if (!mousePos || !Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return null;
+
+  const api = POE2Cache.getRawPOE2();
+  const entities = POE2Cache.getEntities({ maxDistance, type: 'Monster', lightweight: true }) || [];
+  const candidates = [];
+
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    if (
+      !entity ||
+      entity.isLocalPlayer ||
+      entity.isHiddenMonster === true ||
+      !isValidServerEntityId(entity.id) ||
+      (entity.isAlive !== false && entity.isDead !== true)
+    ) {
+      continue;
+    }
+    if (isCorpseConsumed(entity.id)) continue;
+    if (!Number.isFinite(entity.worldX) || !Number.isFinite(entity.worldY)) continue;
+    const entityScreen = safeWorldToScreen(api, entity.worldX, entity.worldY, Number(entity.worldZ) || 0, _rbProjOut);
+    if (!entityScreen || !entityScreen.visible) continue;
+    const screenDist = Math.hypot(mousePos.x - entityScreen.x, mousePos.y - entityScreen.y);
+    candidates.push({ entity, screenDist });
+  }
+  candidates.sort((a, b) => a.screenDist - b.screenDist);
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (checkEntityCorpseUsable(candidates[i].entity)) {
+      return candidates[i].entity;
+    }
+  }
+  return null;
+}
+
+export function getSkillPacketInfo(skill) {
+  if (!skill) return null;
+  const hasLookupId = Boolean(skill.grantedEffect || skill.skillName || skill.resolvedName || skill.typeId);
+  let matched = null;
+  if (hasLookupId) {
+    matched = findSkillByName(skill.skillName || skill.resolvedName, skill);
+  }
+  if (matched && matched.packetBytes && matched.packetBytes.length >= 4) {
+    if (matched.grantedEffect && !skill.grantedEffect) {
+      skill.grantedEffect = matched.grantedEffect;
+    }
+    const explicitWs = skill.weaponSet === 1 || skill.weaponSet === 2 ? (skill.weaponSet - 1) & 1 : null;
+    const wsIdx =
+      explicitWs !== null ? explicitWs : matched.weaponSet ? (matched.weaponSet - 1) & 1 : matched.packetBytes[3] & 1;
+    return {
+      packetBytes: normalizeSkillBytes(matched.packetBytes, wsIdx),
+      weaponIdx: wsIdx,
+      matched,
+    };
+  }
+  if ((!hasLookupId || skill.useRawBytes === true) && skill.packetBytes && skill.packetBytes.length >= 4) {
+    const wsIdx = skill.weaponSet ? (skill.weaponSet - 1) & 1 : skill.packetBytes[3] & 1;
+    return {
+      packetBytes: normalizeSkillBytes(skill.packetBytes, wsIdx),
+      weaponIdx: wsIdx,
+      matched: null,
+    };
+  }
+  return null;
+}
+
+function buildTargetPacket(packetBytes, targetId, gridX, gridY, weaponIdx = 0) {
+  return pktBuildTargetPacket(packetBytes, targetId, gridX, gridY, weaponIdx);
+}
+
+function buildSelfPacket(packetBytes, weaponIdx = 0) {
+  return pktBuildSelfPacket(packetBytes, weaponIdx);
+}
+
+function buildDirectionalPacket(packetBytes, deltaX, deltaY, weaponIdx = 0) {
+  return pktBuildDirectionalPacket(packetBytes, deltaX, deltaY, weaponIdx);
+}
+
+function buildContinuationPacket(packetBytes, deltaX, deltaY, weaponIdx = 0) {
+  return pktBuildContinuationPacket(packetBytes, deltaX, deltaY, weaponIdx);
+}
+
+function sendChannelStart() {
+  return false;
+}
+
+function sendChannelEnd() {
+  return false;
+}
+
+function sendStopAction() {
+  return sendPacketSafe(POE2Cache.getRawPOE2(), buildStopActionPacket(), { bypassRateLimit: true });
+}
+
+function buildMovementPacket(deltaX, deltaY) {
+  return buildMoveHeadingPacket(deltaX, deltaY);
+}
+
+function buildMovementStop() {
+  return buildStopMovementPacket();
+}
+
+function executeChanneledSkill(packetBytes, deltaX, deltaY, _continuationCount = 0, weaponIdx = 0) {
+  const pkt = buildDirectionalPacket(packetBytes, deltaX, deltaY, weaponIdx);
+  if (!pkt) return false;
+  return sendPacketSafe(POE2Cache.getRawPOE2(), pkt);
+}
+
+function angleToDeltas(angleDegrees, distance) {
+  if (!Number.isFinite(distance) || distance === 0) return { dx: 0, dy: 0 };
+  const radians = ((Number(angleDegrees) || 0) * Math.PI) / 180;
+  const screenX = Math.cos(radians);
+  const screenY = Math.sin(radians);
+  const isoX = screenX + screenY * 2;
+  const isoY = -screenX + screenY * 2;
+  const magnitude = Math.hypot(isoX, isoY) || 1;
+  return {
+    dx: Math.round((isoX / magnitude) * distance),
+    dy: Math.round((isoY / magnitude) * distance),
+  };
+}
+
+function directGridDeltas(gdx, gdy, distance) {
+  const mag = Math.hypot(gdx, gdy);
+  if (!Number.isFinite(mag) || mag < 1e-6) return { dx: Math.round(distance), dy: 0 };
+  return {
+    dx: Math.round((gdx / mag) * distance),
+    dy: Math.round((gdy / mag) * distance),
+  };
+}
+
+function _clampGridDeltaResult(gridDx, gridDy, cap) {
+  const gridLen = Math.hypot(gridDx, gridDy);
+  if (!(gridLen > 1e-4)) return null;
+  if (Number.isFinite(cap) && cap > 0 && gridLen > cap) {
+    const scale = cap / gridLen;
+    return { dx: gridDx * scale, dy: gridDy * scale, exact: true };
+  }
+  return { dx: gridDx, dy: gridDy, exact: true };
+}
+
+function _alignMouseToProjectionSpace(mousePos, refScreen = null) {
+  if (!mousePos || !Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return mousePos;
+  if (typeof ImGui === 'undefined' || !ImGui || typeof ImGui.getMainViewport !== 'function') return mousePos;
+  try {
+    const vp = ImGui.getMainViewport();
+    const ox = Number(vp?.pos?.x) || 0;
+    const oy = Number(vp?.pos?.y) || 0;
+    const w = Number(vp?.size?.x) || 0;
+    const h = Number(vp?.size?.y) || 0;
+    if ((ox === 0 && oy === 0) || !(w > 16 && h > 16)) return mousePos;
+    const refIsClient =
+      !refScreen || (refScreen.x >= -100 && refScreen.x <= w + 100 && refScreen.y >= -100 && refScreen.y <= h + 100);
+    const mouseOutsideClient = mousePos.x < 0 || mousePos.y < 0 || mousePos.x > w || mousePos.y > h;
+    const mouseInsideVp = mousePos.x >= ox && mousePos.x <= ox + w && mousePos.y >= oy && mousePos.y <= oy + h;
+    if (refIsClient && mouseOutsideClient && mouseInsideVp) {
+      return { x: mousePos.x - ox, y: mousePos.y - oy };
+    }
+  } catch (_) {}
+  return mousePos;
+}
+
+function _projectCursorViaMatrix(api, wx, wy, wz, mousePos, cap) {
+  const isLiveApi = typeof POE2Cache.getRawPOE2 === 'function' && api === POE2Cache.getRawPOE2();
+  if (
+    !isLiveApi ||
+    typeof POE2Cache.getVerifiedProjectionMatrix !== 'function' ||
+    typeof POE2Cache.unprojectScreenToWorldPlane !== 'function'
+  ) {
+    return null;
+  }
+  const proj = POE2Cache.getVerifiedProjectionMatrix(wx, wy, wz);
+  if (!proj) return null;
+  const alignedMouse =
+    proj.ox === 0 && proj.oy === 0 ? _alignMouseToProjectionSpace(mousePos, proj.refScreen) : mousePos;
+  const hit = POE2Cache.unprojectScreenToWorldPlane(alignedMouse.x, alignedMouse.y, wz);
+  if (!hit || !Number.isFinite(hit.x) || !Number.isFinite(hit.y)) return null;
+  const gridDx = (hit.x - wx) / G2W;
+  const gridDy = (hit.y - wy) / G2W;
+  if (Math.hypot(gridDx, gridDy) < 1e-4) return { dx: 0, dy: 0, exact: true };
+  return _clampGridDeltaResult(gridDx, gridDy, cap);
+}
+
+function _probeJacobianBasis(api, wx, wy, wz, step) {
+  if (typeof api.worldToScreenBatch === 'function' && !POE2Cache.inLoadingTransition && isInGameMemorySafe(api)) {
+    try {
+      const batch = api.worldToScreenBatch([wx, wy, wz, wx + step, wy, wz, wx, wy + step, wz]);
+      if (Array.isArray(batch) && batch.length >= 3 && batch[0]) {
+        return { p0: batch[0], px: batch[1], py: batch[2] };
+      }
+    } catch (_) {}
+  }
+  const p0 = safeWorldToScreen(api, wx, wy, wz, _rbProj0);
+  if (!p0) return null;
+  return {
+    p0,
+    px: safeWorldToScreen(api, wx + step, wy, wz, _rbProjX),
+    py: safeWorldToScreen(api, wx, wy + step, wz, _rbProjY),
+  };
+}
+
+function _solveJacobianProjection(api, wx, wy, wz, p0, px, py, mousePos, step, cap) {
+  if (
+    !px ||
+    !py ||
+    px.visible === false ||
+    py.visible === false ||
+    !Number.isFinite(px.x) ||
+    !Number.isFinite(px.y) ||
+    !Number.isFinite(py.x) ||
+    !Number.isFinite(py.y)
+  ) {
+    return null;
+  }
+  let ux = px.x - p0.x;
+  let uy = px.y - p0.y;
+  let vx = py.x - p0.x;
+  let vy = py.y - p0.y;
+  let det = ux * vy - vx * uy;
+  if (!(Math.abs(det) > 1e-4)) return null;
+  const sdx = mousePos.x - p0.x;
+  const sdy = mousePos.y - p0.y;
+  let worldDx = ((vy * sdx - vx * sdy) / det) * step;
+  let worldDy = ((-uy * sdx + ux * sdy) / det) * step;
+
+  const maxIter = Math.hypot(worldDx, worldDy) > 40 ? 3 : 0;
+  let prevErr = Infinity;
+  let reprobedLocal = false;
+  for (let iter = 0; iter < maxIter; iter++) {
+    const pEst = safeWorldToScreen(api, wx + worldDx, wy + worldDy, wz, _rbProjOut);
+    if (!pEst || pEst.visible === false || !Number.isFinite(pEst.x) || !Number.isFinite(pEst.y)) break;
+    const errX = mousePos.x - pEst.x;
+    const errY = mousePos.y - pEst.y;
+    const errMag = Math.hypot(errX, errY);
+    if (errMag <= 1.5) break;
+    if (iter > 0 && errMag > prevErr * 1.15) break;
+    prevErr = errMag;
+
+    if (!reprobedLocal && errMag > 10) {
+      reprobedLocal = true;
+      const locBasis = _probeJacobianBasis(api, wx + worldDx, wy + worldDy, wz, step);
+      if (
+        locBasis?.p0 &&
+        locBasis.px &&
+        locBasis.py &&
+        locBasis.px.visible !== false &&
+        locBasis.py.visible !== false
+      ) {
+        const lux = locBasis.px.x - locBasis.p0.x;
+        const luy = locBasis.px.y - locBasis.p0.y;
+        const lvx = locBasis.py.x - locBasis.p0.x;
+        const lvy = locBasis.py.y - locBasis.p0.y;
+        const ldet = lux * lvy - lvx * luy;
+        if (Math.abs(ldet) > 1e-4) {
+          ux = lux;
+          uy = luy;
+          vx = lvx;
+          vy = lvy;
+          det = ldet;
+        }
+      }
+    }
+
+    const corrX = ((vy * errX - vx * errY) / det) * step;
+    const corrY = ((-uy * errX + ux * errY) / det) * step;
+    if (!Number.isFinite(corrX) || !Number.isFinite(corrY)) break;
+    worldDx += corrX;
+    worldDy += corrY;
+  }
+  return _clampGridDeltaResult(worldDx / G2W, worldDy / G2W, cap);
+}
+
+export function projectCursorToGridDeltas(api, player, mousePos, maxDistance = 200) {
+  if (!api || typeof api.worldToScreen !== 'function' || !player || !mousePos) return null;
+  if (!Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return null;
+  const hasWorld = Number.isFinite(player.worldX) && Number.isFinite(player.worldY);
+  const hasGrid = Number.isFinite(player.gridX) && Number.isFinite(player.gridY);
+  if (!hasWorld && !hasGrid) return null;
+  const wx = hasWorld ? player.worldX : player.gridX * G2W;
+  const wy = hasWorld ? player.worldY : player.gridY * G2W;
+  const wz = Number.isFinite(player.worldZ)
+    ? player.worldZ
+    : Number.isFinite(player.terrainHeight)
+      ? player.terrainHeight
+      : 0;
+  const cap = Number(maxDistance);
+
+  const matrixRes = _projectCursorViaMatrix(api, wx, wy, wz, mousePos, cap);
+  if (matrixRes) return matrixRes;
+
+  const STEP = 100;
+  const basis = _probeJacobianBasis(api, wx, wy, wz, STEP);
+  const p0 = basis?.p0;
+  if (!p0 || p0.visible === false || !Number.isFinite(p0.x) || !Number.isFinite(p0.y)) return null;
+
+  const alignedMouse = _alignMouseToProjectionSpace(mousePos, p0);
+  const sdx = alignedMouse.x - p0.x;
+  const sdy = alignedMouse.y - p0.y;
+  const screenDist = Math.hypot(sdx, sdy);
+  if (screenDist < 1e-3) return { dx: 0, dy: 0, exact: true };
+
+  const jacRes = _solveJacobianProjection(api, wx, wy, wz, p0, basis.px, basis.py, alignedMouse, STEP, cap);
+  if (jacRes) return jacRes;
+
+  let cursorAngle = Math.round((Math.atan2(p0.y - alignedMouse.y, sdx) * 180) / Math.PI);
+  if (cursorAngle < 0) cursorAngle += 360;
+  const fallbackLim = Number.isFinite(cap) && cap > 0 ? cap : 200;
+  const scaledDist = Math.min(fallbackLim, Math.max(12, Math.round(screenDist * 0.14)));
+  const fallback = angleToDeltas(cursorAngle, scaledDist);
+  return { dx: fallback.dx, dy: fallback.dy, exact: false };
+}
+
+function normalizeAutoFlowProfile(profile) {
+  const p = String(profile || '')
+    .trim()
+    .toLowerCase();
+  if (p === 'speed_clear' || p === 'boss_melter' || p === 'balanced') return p;
+  return 'balanced';
+}
+
+function normalizeBoolMap(raw) {
+  const out = Object.create(null);
+  if (raw && typeof raw === 'object') {
+    const keys = Object.keys(raw);
+    for (let i = 0; i < keys.length; i++) {
+      const k = String(keys[i] || '')
+        .trim()
+        .toLowerCase();
+      if (k && raw[keys[i]] === true) out[k] = true;
+    }
+  }
+  return out;
+}
+
+function normalizeAutoFlowConfig(raw) {
+  const cfg = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: cfg.enabled !== false,
+    profile: normalizeAutoFlowProfile(cfg.profile),
+    preferActiveWeaponSet: cfg.preferActiveWeaponSet !== false,
+    excluded: normalizeBoolMap(cfg.excluded),
+    included: normalizeBoolMap(cfg.included),
+  };
+}
+
+function normalizeSkillMatchLabel(skill) {
+  const raw = String(skill?.skillName || skill?.resolvedName || skill?.name || skill?.grantedEffect || '').trim();
+  if (!raw) return '';
+  return raw.replace(_RX_H0, '').replace(_RX_H1, '$1 $2').replace(_RX_H2, ' ').replace(_RX_H3, ' ').trim();
+}
+
+function getAutoFlowSkillKey(skill) {
+  const base = String(skill?.grantedEffect || skill?.skillName || skill?.resolvedName || skill?.name || '')
+    .trim()
+    .toLowerCase();
+  if (base) return base;
+  return skill?.typeId ? `tid:${skill.typeId}` : '';
+}
+
+function _resolveAutoFlowPacketBytes(skill) {
+  if (Array.isArray(skill.packetBytes) && skill.packetBytes.length >= 4) return skill.packetBytes;
+  if (skill.packetData !== undefined || skill.packetId !== undefined) {
+    const adapted = adaptNativeSkills([skill])[0];
+    if (adapted && Array.isArray(adapted.packetBytes) && adapted.packetBytes.length >= 4) {
+      return adapted.packetBytes;
+    }
+  }
+  return null;
+}
+
+function _classifyUnnamedAutoFlowSkill(skill, pb, key, skipRes) {
+  const tid = Number(skill.typeId) || 0;
+  if (!(tid > 0 && (pb[0] === 0x86 || pb[0] === 0x85))) return skipRes;
+  const isBasicTid = tid === 0xb188;
+  const role = isBasicTid ? 'basic' : 'clear';
+  const meta = AF_ROLE_META[role] || AF_ROLE_META.clear;
+  return {
+    role,
+    tier: meta.tier,
+    label: meta.label,
+    tone: meta.tone,
+    subtype: role,
+    displayName: isBasicTid ? 'Basic Attack' : `Skill #${tid}`,
+    key,
+    autoExcluded: false,
+  };
+}
+
+function _resolveNamedAutoFlowRole(skill, cleanName, displayName, combined) {
+  if (AF_MOBILITY_RX.test(cleanName) || AF_MOBILITY_RX.test(combined) || matchBackwardLeapSkill(skill)) {
+    return { role: 'mobility', subtype: 'mobility' };
+  }
+  if (AF_GUARD_RX.test(cleanName) || AF_GUARD_RX.test(combined)) return { role: 'guard', subtype: 'guard' };
+  if (AF_CORPSE_RX.test(cleanName) || AF_CORPSE_RX.test(combined)) return { role: 'corpse', subtype: 'corpse' };
+  if (AF_DEBUFF_RX.test(cleanName) || AF_DEBUFF_RX.test(combined)) return { role: 'debuff', subtype: 'debuff' };
+  if (AF_PRIMER_RX.test(cleanName) || AF_PRIMER_RX.test(combined)) return { role: 'primer', subtype: 'primer' };
+  if (AF_BUFF_RX.test(cleanName) || AF_BUFF_RX.test(combined)) return { role: 'buff', subtype: 'buff' };
+  if (AF_TOTEM_RX.test(cleanName) || AF_TOTEM_RX.test(combined)) return { role: 'totem', subtype: 'totem' };
+  if (AF_STUN_PAYOFF_RX.test(cleanName)) return { role: 'payoff', subtype: 'stun_payoff' };
+  if (AF_FREEZE_PAYOFF_RX.test(cleanName)) return { role: 'payoff', subtype: 'freeze_payoff' };
+  if (AF_COMBO_PAYOFF_RX.test(cleanName)) return { role: 'payoff', subtype: 'combo_payoff' };
+  if (AF_BOSS_NUKE_RX.test(cleanName)) {
+    return { role: 'payoff', subtype: _RX_H4.test(cleanName) ? 'snipe_nuke' : 'boss_nuke' };
+  }
+  if (AF_AOE_PAYOFF_RX.test(cleanName)) return { role: 'payoff', subtype: 'aoe_payoff' };
+  if (AF_BASIC_RX.test(cleanName) || AF_BASIC_RX.test(displayName)) return { role: 'basic', subtype: 'basic' };
+  return { role: 'clear', subtype: 'clear' };
+}
+
+export function classifySkillForAutoFlow(skill) {
+  const skipRes = {
+    role: 'skip',
+    tier: 999,
+    label: 'SKIP',
+    tone: 'muted',
+    subtype: 'skip',
+    displayName: '',
+    key: '',
+    autoExcluded: true,
+  };
+  if (!skill || typeof skill !== 'object') return skipRes;
+  if (isPlaceholderSkill(skill) || skill.isDisabled === true) return skipRes;
+
+  const pb = _resolveAutoFlowPacketBytes(skill);
+  const isValidMarker = pb && pb.length >= 4 && (pb[0] === 0x86 || pb[0] === 0x85 || pb[0] === 0x84 || pb[0] === 0x80);
+  if (!isValidMarker || shouldSkipBuiltInDodgeRoll(skill, pb)) return skipRes;
+
+  const displayName = String(skill.skillName || skill.resolvedName || skill.name || '').trim();
+  const cleanName = normalizeSkillMatchLabel(skill);
+  const rawGe = String(skill.grantedEffect || '').trim();
+  const combined = `${cleanName} ${displayName} ${rawGe}`.trim();
+  const key = getAutoFlowSkillKey(skill);
+  if (!key) return skipRes;
+  if (!combined) return _classifyUnnamedAutoFlowSkill(skill, pb, key, skipRes);
+
+  const kind = String(skill.skillType || skill.kind || '').toLowerCase();
+  if (kind.includes('aura') || kind.includes('reservation') || kind.includes('passive') || kind.includes('meta')) {
+    return skipRes;
+  }
+  if (AF_SKIP_NONCOMBAT_RX.test(cleanName) || AF_SKIP_NONCOMBAT_RX.test(displayName)) return skipRes;
+  if (AF_SKIP_RESERVATION_RX.test(combined)) return skipRes;
+
+  const { role, subtype } = _resolveNamedAutoFlowRole(skill, cleanName, displayName, combined);
+  const meta = AF_ROLE_META[role] || AF_ROLE_META.clear;
+  return {
+    role,
+    tier: meta.tier,
+    label: meta.label,
+    tone: meta.tone,
+    subtype,
+    displayName: displayName || cleanName,
+    key,
+    autoExcluded: role === 'mobility',
+  };
+}
+
+function buildAutoFlowStepConditions(cls, profile, hasPrimaryClear) {
+  const conds = [];
+  const p = normalizeAutoFlowProfile(profile);
+  const { role, subtype } = cls;
+
+  if (role === 'guard') {
+    conds.push({ type: 'player_health', operator: '<=', value: 65, stringValue: '' });
+    conds.push({ type: 'cast_interval_ms', operator: '>=', value: 4000, stringValue: '' });
+  } else if (role === 'debuff') {
+    const minRarity = p === 'speed_clear' ? 3 : p === 'boss_melter' ? 1 : 2;
+    const interval = p === 'boss_melter' ? 4000 : p === 'speed_clear' ? 6000 : 5000;
+    conds.push({ type: 'monster_rarity', operator: '>=', value: minRarity, stringValue: '' });
+    conds.push({ type: 'cast_interval_ms', operator: '>=', value: interval, stringValue: '' });
+  } else if (role === 'primer') {
+    const interval = p === 'boss_melter' ? 2200 : p === 'speed_clear' ? 3800 : 2800;
+    if (p === 'speed_clear' && hasPrimaryClear) {
+      conds.push({ type: 'monster_rarity', operator: '>=', value: 2, stringValue: '' });
+    }
+    if (hasPrimaryClear) {
+      conds.push({ type: 'cast_interval_ms', operator: '>=', value: interval, stringValue: '' });
+    }
+  } else if (role === 'buff') {
+    const interval = p === 'boss_melter' ? 2800 : p === 'speed_clear' ? 6000 : 4200;
+    conds.push({ type: 'cast_interval_ms', operator: '>=', value: interval, stringValue: '' });
+  } else if (role === 'corpse') {
+    conds.push({ type: 'cast_interval_ms', operator: '>=', value: 1200, stringValue: '' });
+  } else if (role === 'totem') {
+    const interval = p === 'boss_melter' ? 3800 : p === 'speed_clear' ? 6000 : 4800;
+    if (hasPrimaryClear && p !== 'boss_melter') {
+      conds.push({ type: 'monster_rarity', operator: '>=', value: 2, stringValue: '' });
+    }
+    conds.push({ type: 'cast_interval_ms', operator: '>=', value: interval, stringValue: '' });
+  } else if (role === 'payoff') {
+    if (subtype === 'stun_payoff') {
+      conds.push({ type: 'monster_stunnable', operator: '==', value: 1, stringValue: '' });
+      conds.push({ type: 'cast_interval_ms', operator: '>=', value: 800, stringValue: '' });
+    } else if (subtype === 'freeze_payoff') {
+      conds.push({ type: 'monster_primed_for_freeze', operator: '==', value: 1, stringValue: '' });
+      conds.push({ type: 'cast_interval_ms', operator: '>=', value: 1200, stringValue: '' });
+    } else if (subtype === 'combo_payoff') {
+      conds.push({ type: 'player_combo_stacks', operator: '>=', value: 4, stringValue: '' });
+      conds.push({ type: 'cast_interval_ms', operator: '>=', value: 2200, stringValue: '' });
+    } else if (subtype === 'boss_nuke' || subtype === 'snipe_nuke') {
+      const interval = p === 'boss_melter' ? 2000 : p === 'speed_clear' ? 4500 : 3200;
+      if (hasPrimaryClear && p !== 'boss_melter') {
+        conds.push({ type: 'monster_rarity', operator: '>=', value: 2, stringValue: '' });
+      }
+      conds.push({ type: 'cast_interval_ms', operator: '>=', value: interval, stringValue: '' });
+      if (subtype === 'snipe_nuke') {
+        conds.push({ type: 'perfectWindow', operator: '==', value: 1, stringValue: '' });
+      }
+    } else if (hasPrimaryClear) {
+      const interval = p === 'boss_melter' ? 2200 : p === 'speed_clear' ? 3600 : 2800;
+      conds.push({ type: 'cast_interval_ms', operator: '>=', value: interval, stringValue: '' });
+    }
+  } else if (role === 'mobility') {
+    conds.push({ type: 'cast_interval_ms', operator: '>=', value: 3000, stringValue: '' });
+  }
+  return conds;
+}
+
+function _autoFlowStepBytes(skill, wsIdx) {
+  const pb = Array.isArray(skill.packetBytes) ? skill.packetBytes : _resolveAutoFlowPacketBytes(skill);
+  if (!pb) return [];
+  return normalizeSkillBytes(pb, wsIdx) || Array.from(pb);
+}
+
+function buildAutoFlowStepFromSkill(skill, cls, profile, hasPrimaryClear) {
+  const ws = resolveWeaponSetOf(skill) || 1;
+  const wsIdx = (ws - 1) & 1;
+  const targetMode =
+    cls.role === 'guard' || cls.role === 'buff' ? 'self' : cls.role === 'corpse' ? 'dead_target' : 'target';
+  const step = {
+    schemaVersion: 2,
+    autoGenerated: true,
+    autoRole: cls.role,
+    autoRoleLabel: cls.label,
+    autoRoleTone: cls.tone,
+    enabled: true,
+    name: cls.displayName,
+    skillName: skill.skillName || null,
+    resolvedName: skill.resolvedName || null,
+    grantedEffect: skill.grantedEffect || null,
+    skillId: skill.typeId || null,
+    packetBytes: _autoFlowStepBytes(skill, wsIdx),
+    typeId: skill.typeId || 0,
+    weaponSet: ws,
+    targetMode,
+    conditions: buildAutoFlowStepConditions(cls, profile, hasPrimaryClear),
+  };
+  if (cls.subtype === 'snipe_nuke') {
+    step.channeled = true;
+    step.channelTimeoutMs = 1800;
+  }
+  return step;
+}
+
+export function autoBuildSmartRotation(skills, opts = {}) {
+  const profile = normalizeAutoFlowProfile(opts?.profile);
+  const excludedKeys = opts?.excludedKeys && typeof opts.excludedKeys === 'object' ? opts.excludedKeys : {};
+  const includedKeys = opts?.includedKeys && typeof opts.includedKeys === 'object' ? opts.includedKeys : {};
+  const preferWs = opts?.preferActiveWeaponSet !== false;
+  const activeWs = opts?.activeWeaponSet === 1 || opts?.activeWeaponSet === 2 ? opts.activeWeaponSet : 0;
+
+  if (!Array.isArray(skills) || skills.length === 0) {
+    return { profile, steps: [], detected: [], skippedCount: 0, summary: '' };
+  }
+
+  let skippedCount = 0;
+  const rawCandidates = [];
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i];
+    const cls = classifySkillForAutoFlow(s);
+    if (cls.role === 'skip') {
+      skippedCount++;
+      continue;
+    }
+    rawCandidates.push({ skill: s, cls, ws: resolveWeaponSetOf(s) || 1, order: i });
+  }
+
+  let pool = rawCandidates;
+  if (preferWs && activeWs > 0) {
+    const onActiveWs = rawCandidates.filter((c) => c.ws === activeWs);
+    if (onActiveWs.length > 0) pool = onActiveWs;
+  }
+
+  const byKey = new Map();
+  for (let i = 0; i < pool.length; i++) {
+    const item = pool[i];
+    const prev = byKey.get(item.cls.key);
+    const curUsable = item.skill.canUse !== false && item.skill.isBlocked !== true;
+    const prevUsable = prev ? prev.skill.canUse !== false && prev.skill.isBlocked !== true : false;
+    if (!prev || (curUsable && !prevUsable)) {
+      byKey.set(item.cls.key, item);
+    }
+  }
+
+  const deduped = Array.from(byKey.values());
+  deduped.sort((a, b) => {
+    if (a.cls.tier !== b.cls.tier) return a.cls.tier - b.cls.tier;
+    const sa = Number.isFinite(Number(a.skill.skillSlot)) ? Number(a.skill.skillSlot) : a.order;
+    const sb = Number.isFinite(Number(b.skill.skillSlot)) ? Number(b.skill.skillSlot) : b.order;
+    if (sa !== sb) return sa - sb;
+    return a.order - b.order;
+  });
+
+  let hasPrimaryClear = false;
+  for (let i = 0; i < deduped.length; i++) {
+    const item = deduped[i];
+    const isIncluded = item.cls.autoExcluded
+      ? includedKeys[item.cls.key] === true
+      : excludedKeys[item.cls.key] !== true;
+    if (isIncluded && item.cls.role === 'clear') {
+      hasPrimaryClear = true;
+      break;
+    }
+  }
+
+  const steps = [];
+  const detected = [];
+  for (let i = 0; i < deduped.length; i++) {
+    const item = deduped[i];
+    const isIncluded = item.cls.autoExcluded
+      ? includedKeys[item.cls.key] === true
+      : excludedKeys[item.cls.key] !== true;
+    const step = isIncluded ? buildAutoFlowStepFromSkill(item.skill, item.cls, profile, hasPrimaryClear) : null;
+    if (step) steps.push(step);
+    detected.push({
+      key: item.cls.key,
+      name: item.cls.displayName,
+      role: item.cls.role,
+      roleLabel: item.cls.label,
+      roleTone: item.cls.tone,
+      weaponSet: item.ws,
+      included: isIncluded,
+      autoExcluded: item.cls.autoExcluded,
+      step,
+    });
+  }
+
+  const summary = steps.map((st) => st.name).join(' -> ');
+  return { profile, steps, detected, skippedCount, summary };
+}
+
+function computeAutoFlowSignature(skills, activeWs, cfg) {
+  let sig = `${cfg.enabled ? 1 : 0}|${cfg.profile}|${cfg.preferActiveWeaponSet ? 1 : 0}|ws${activeWs}|`;
+  if (Array.isArray(skills)) {
+    for (let i = 0; i < skills.length; i++) {
+      const s = skills[i];
+      if (!s) continue;
+      const pb = Array.isArray(s.packetBytes) ? `${s.packetBytes[0]},${s.packetBytes[1]},${s.packetBytes[3]}` : '';
+      sig += `${s.grantedEffect || s.skillName || s.resolvedName || s.typeId || ''}:${pb}:${s.isDisabled ? 0 : 1};`;
+    }
+  }
+  const ex = Object.keys(cfg.excluded || {});
+  if (ex.length > 0) sig += `|ex:${ex.sort().join(',')}`;
+  const inc = Object.keys(cfg.included || {});
+  if (inc.length > 0) sig += `|in:${inc.sort().join(',')}`;
+  return sig;
+}
+
+function getCachedAutoFlowResult(player = null) {
+  const skills = getActiveSkills();
+  const ws = _autoFlowConfig.preferActiveWeaponSet ? getActiveWeaponSetHint(player) : 0;
+  if (_autoFlowCacheSig !== '' && skills === _autoFlowSkillsRef && skills === _adaptOut && ws === _autoFlowWsRef) {
+    return _autoFlowCacheResult;
+  }
+  _autoFlowSkillsRef = skills;
+  _autoFlowWsRef = ws;
+  const sig = computeAutoFlowSignature(skills, ws, _autoFlowConfig);
+  if (sig !== _autoFlowCacheSig) {
+    _autoFlowCacheSig = sig;
+    _autoFlowCacheResult = autoBuildSmartRotation(skills, {
+      profile: _autoFlowConfig.profile,
+      activeWeaponSet: ws,
+      preferActiveWeaponSet: _autoFlowConfig.preferActiveWeaponSet,
+      excludedKeys: _autoFlowConfig.excluded,
+      includedKeys: _autoFlowConfig.included,
+    });
+  }
+  return _autoFlowCacheResult;
+}
+
+function getEffectiveRotationSteps(player = null) {
+  if (!_autoFlowConfig.enabled) return rotations;
+  return getCachedAutoFlowResult(player).steps;
+}
+
+export function getAutoFlowState(player = null) {
+  if (!_rotationsLoaded && rotations.length === 0) {
+    loadRotations();
+  }
+  const res = getCachedAutoFlowResult(player);
+  return {
+    enabled: !!_autoFlowConfig.enabled,
+    profile: _autoFlowConfig.profile,
+    preferActiveWeaponSet: _autoFlowConfig.preferActiveWeaponSet !== false,
+    customStepCount: rotations.length,
+    stepCount: res.steps.length,
+    steps: res.steps,
+    detected: res.detected,
+    skippedCount: res.skippedCount,
+    summary: res.summary,
+  };
+}
+
+export function setAutoFlowEnabled(on) {
+  _autoFlowConfig.enabled = Boolean(on);
+  _autoFlowCacheSig = '';
+  saveRotations();
+  return _autoFlowConfig.enabled;
+}
+
+export function setAutoFlowProfile(profile) {
+  _autoFlowConfig.profile = normalizeAutoFlowProfile(profile);
+  _autoFlowCacheSig = '';
+  saveRotations();
+  return _autoFlowConfig.profile;
+}
+
+export function toggleAutoFlowSkillExcluded(skillKey, autoExcludedByDefault = false) {
+  const k = String(skillKey || '')
+    .trim()
+    .toLowerCase();
+  if (!k) return false;
+  if (autoExcludedByDefault) {
+    if (_autoFlowConfig.included[k]) delete _autoFlowConfig.included[k];
+    else _autoFlowConfig.included[k] = true;
+  } else {
+    if (_autoFlowConfig.excluded[k]) delete _autoFlowConfig.excluded[k];
+    else _autoFlowConfig.excluded[k] = true;
+  }
+  _autoFlowCacheSig = '';
+  saveRotations();
+  return true;
+}
+
+export function convertAutoFlowToCustomPipeline(player = null) {
+  const res = getCachedAutoFlowResult(player);
+  if (!res.steps || res.steps.length === 0) return 0;
+  rotations = res.steps.map((st) => {
+    const copy = deepClone(st);
+    delete copy.autoGenerated;
+    delete copy.autoRole;
+    delete copy.autoRoleLabel;
+    delete copy.autoRoleTone;
+    return migrateSkillEntry(copy);
+  });
+  _autoFlowConfig.enabled = false;
+  _autoFlowCacheSig = '';
+  editingIndex = -1;
+  editChannelTimeoutSkillIdx = -1;
+  saveRotations();
+  return rotations.length;
+}
 
 function loadRotations() {
+  _rotationsLoaded = true;
   try {
-    const data = fs.readFile(ROTATIONS_FILE);
-    if (data) {
-      const parsed = JSON.parse(data);
-      availableRotations = Object.keys(parsed);
-      rotations = parsed[currentRotationName] || [];
-      console.log(`[Rotation] Loaded ${rotations.length} skills for rotation: ${currentRotationName}`);
+    const parsed = rotationStore.reload();
+    if (parsed && typeof parsed === 'object') {
+      availableRotations = Object.keys(parsed).filter((k) => !k.startsWith('_'));
+      const rawList = Array.isArray(parsed[currentRotationName]) ? parsed[currentRotationName] : [];
+      rotations = rawList.map(migrateSkillEntry);
+      if (parsed._autoFlow && typeof parsed._autoFlow === 'object') {
+        _autoFlowConfig = normalizeAutoFlowConfig(parsed._autoFlow);
+      } else {
+        _autoFlowConfig = normalizeAutoFlowConfig({ enabled: rotations.length === 0 });
+      }
+      _autoFlowCacheSig = '';
+      return;
     }
-  } catch (e) {
-    console.log("[Rotation] No saved rotations, starting fresh");
-    rotations = [];
-    availableRotations = [];
+  } catch (_) {
+    console.log('[Rotation] No saved rotations, starting fresh');
   }
+  rotations = [];
+  availableRotations = [];
+  _autoFlowConfig = normalizeAutoFlowConfig({ enabled: true });
+  _autoFlowCacheSig = '';
 }
 
 function saveRotations() {
   try {
-    let allRotations = {};
-    try {
-      const existing = fs.readFile(ROTATIONS_FILE);
-      if (existing) allRotations = JSON.parse(existing);
-    } catch (e) {}
-    
-    allRotations[currentRotationName] = rotations;
-    fs.writeFile(ROTATIONS_FILE, JSON.stringify(allRotations, null, 2));
-    console.log(`[Rotation] Saved ${rotations.length} skills`);
+    const data = rotationStore.get();
+    data[currentRotationName] = rotations.map(migrateSkillEntry);
+    data._autoFlow = {
+      enabled: !!_autoFlowConfig.enabled,
+      profile: _autoFlowConfig.profile,
+      preferActiveWeaponSet: _autoFlowConfig.preferActiveWeaponSet !== false,
+      excluded: { ..._autoFlowConfig.excluded },
+      included: { ..._autoFlowConfig.included },
+    };
+    if (!availableRotations.includes(currentRotationName)) {
+      availableRotations.push(currentRotationName);
+    }
+    rotationStore.setData(data);
+    rotationStore.flush(true);
   } catch (e) {
-    console.error("[Rotation] Failed to save:", e);
+    console.error('[Rotation] Failed to save:', e);
   }
 }
 
 function switchRotation(rotationName) {
   saveRotations();
-  currentRotationName = rotationName;
+  currentRotationName = rotationName || 'default';
+  rotationNameText = currentRotationName;
+  editingIndex = -1;
+  editChannelTimeoutSkillIdx = -1;
   loadRotations();
 }
 
-// ============================================================================
-// CONDITION EVALUATION
-// ============================================================================
+function deleteRotationProfile(rotName) {
+  if (!rotName || rotName === 'default') return;
+  try {
+    const data = rotationStore.get();
+    delete data[rotName];
+    rotationStore.setData(data);
+    rotationStore.flush(true);
+    availableRotations = Object.keys(data).filter((k) => !k.startsWith('_'));
+    if (currentRotationName === rotName) {
+      currentRotationName = 'default';
+      rotationNameText = 'default';
+      editingIndex = -1;
+      editChannelTimeoutSkillIdx = -1;
+      loadRotations();
+    }
+  } catch (e) {
+    console.error('[Rotation] Failed to delete profile:', e);
+  }
+}
 
-function evaluateCondition(condition, player, target, distance, skill, now) {
-  const { type, operator, value, stringValue } = condition;
-  if (now === undefined) now = Date.now();
+const DEMON_FORM_SKILL_RX = /\bdemon[\s_]*form\b/i;
 
-  if (type === 'always') return true;
-  // Release marker, not a cast gate — never blocks casting. The hold-channel arbiter reads its presence
-  // (via _hasPerfectWindowCond) to release the channel at the perfect window. See _activeChannel.
-  if (type === 'perfectWindow') return true;
+export function deriveShapeshiftForm(player) {
+  const buffs = Array.isArray(player?.buffs) ? player.buffs : [];
+  for (let i = 0; i < buffs.length; i++) {
+    const bn = String(buffs[i]?.name || buffs[i] || '').toLowerCase();
+    if (!bn) continue;
+    if (bn.includes('demon_form') || bn === 'demonform') return 'demon';
+    if (bn.includes('shapeshift_bear') || bn.includes('bear_form') || bn === 'werebear') return 'bear';
+    if (bn.includes('shapeshift_wolf') || bn.includes('wolf_form') || bn.includes('werewolf')) return 'wolf';
+    if (bn.includes('shapeshift_wyvern') || bn.includes('wyvern_form')) return 'wyvern';
+  }
+  return 'human';
+}
 
-  let actual = 0;
-  
-  switch (type) {
-    case 'distance':
-      actual = distance;
-      break;
-    case 'monster_health_pct':
-      if (!target || !target.healthMax || target.healthMax === 0) return false;
-      actual = (target.healthCurrent / target.healthMax) * 100;
-      break;
-    case 'monster_max_health':
-      if (!target) return false;
-      actual = target.healthMax || 0;
-      break;
-    case 'monster_current_health':
-      if (!target) return false;
-      actual = target.healthCurrent || 0;
-      break;
-    case 'monster_rarity':
-      if (!target) return false;
-      actual = target.rarity || 0;
-      break;
-    case 'monster_has_buff':
-      if (!target || !target.buffs) return false;
-      return target.buffs.some(b => b.name && b.name.includes(stringValue || ''));
-    case 'monster_missing_buff':
-      if (!target || !target.buffs) return true;  // No buffs = missing
-      return !target.buffs.some(b => b.name && b.name.includes(stringValue || ''));
-    case 'player_health':
-      if (!player || !player.healthMax || player.healthMax === 0) return false;
-      actual = (player.healthCurrent / player.healthMax) * 100;
-      break;
-    case 'player_mana':
-      if (!player) return false;
-      actual = player.manaCurrent || 0;
-      break;
-    case 'player_mana_pct':
-      if (!player || !player.manaMax || player.manaMax === 0) return false;
-      actual = (player.manaCurrent / player.manaMax) * 100;
-      break;
-    case 'player_es':
-      if (!player || !player.esMax || player.esMax === 0) return false;
-      actual = (player.esCurrent / player.esMax) * 100;
-      break;
-    case 'player_rage':
-      if (!player) return false;
-      actual = player.rageCurrent || 0;
-      break;
-    case 'player_rage_pct':
-      if (!player || !player.rageMax || player.rageMax === 0) return false;
-      actual = (player.rageCurrent / player.rageMax) * 100;
-      break;
-    case 'player_has_buff':
-      if (!player || !player.buffs) return false;
-      return player.buffs.some(b => b.name && b.name.includes(stringValue || ''));
-    case 'player_missing_buff':
-      if (!player || !player.buffs) return true;  // No buffs = missing
-      return !player.buffs.some(b => b.name && b.name.includes(stringValue || ''));
-    case 'crossbow_ammo_loaded':
-      return POE2Cache.isCrossbowAmmoLoaded(stringValue);
-    case 'crossbow_ammo_not_loaded':
-      return !POE2Cache.isCrossbowAmmoLoaded(stringValue);
-    case 'crossbow_bolts': {
-      const ammo = POE2Cache.getCrossbowAmmo();
-      if (!ammo || !ammo.loaded) return false;
-      actual = ammo.loaded.bolts;
-      break;
+export function isDemonFormRetoggleBlocked(skill, player) {
+  if (!skill || skill.allowDemonUntoggle === true) return false;
+  const nm = `${skill.name || ''} ${skill.skillName || ''}`;
+  if (!DEMON_FORM_SKILL_RX.test(nm)) return false;
+  return deriveShapeshiftForm(player) === 'demon';
+}
+
+function matchesShapeshiftFormTarget(actualForm, wantedRaw) {
+  const wanted = String(wantedRaw || '')
+    .trim()
+    .toLowerCase();
+  if (!wanted) return false;
+  if (wanted === 'any' || wanted === 'any_shifted' || wanted === 'shifted') {
+    return actualForm !== 'human';
+  }
+  return actualForm === wanted;
+}
+
+const _singleBuffBuf = [null];
+
+function hasBuffCaseInsensitive(buffs, needleRaw) {
+  if (!Array.isArray(buffs) || buffs.length === 0) return false;
+  const needle = String(needleRaw || '').trim();
+  if (!needle) return false;
+  if (NEEDLE_ALLOWS_META_RX.test(needle)) {
+    return matchesBuffCondition(buffs, needle);
+  }
+  for (let i = 0; i < buffs.length; i++) {
+    const entry = buffs[i];
+    if (!entry) continue;
+    const raw = typeof entry === 'string' ? entry : entry.name;
+    if (raw && BUFF_POSITIVE_EXCLUDE_RX.test(String(raw))) continue;
+    _singleBuffBuf[0] = entry;
+    const ok = matchesBuffCondition(_singleBuffBuf, needle);
+    _singleBuffBuf[0] = null;
+    if (ok) return true;
+  }
+  return false;
+}
+
+function readBuffTimeLeftSec(entity, needleRaw) {
+  const buffs = Array.isArray(entity?.buffs) ? entity.buffs : [];
+  const needle = String(needleRaw || '').trim();
+  if (!needle || buffs.length === 0) return 0;
+  const allowMeta = NEEDLE_ALLOWS_META_RX.test(needle);
+  let bestSec = -1;
+  for (let i = 0; i < buffs.length; i++) {
+    const b = buffs[i];
+    if (!b) continue;
+    if (!allowMeta) {
+      const raw = typeof b === 'string' ? b : b.name;
+      if (raw && BUFF_POSITIVE_EXCLUDE_RX.test(String(raw))) continue;
     }
-    case 'monster_cullable': {
-      if (!target || !target.healthMax || target.healthMax === 0) return false;
-      const hpFrac = target.healthCurrent / target.healthMax;
-      const cullThresh = [0.35, 0.20, 0.10, 0.05];
-      const cullRarity = target.rarity !== undefined ? target.rarity : 0;
-      return hpFrac <= cullThresh[cullRarity < 4 ? cullRarity : 0];
+    _singleBuffBuf[0] = b;
+    const matched = matchesBuffCondition(_singleBuffBuf, needle);
+    _singleBuffBuf[0] = null;
+    if (!matched) continue;
+    const rawTl = Number(b.timeLeft);
+    const totalT = Number(b.totalTime);
+    if (b.isInfinite === true || (!(rawTl > 0) && !(totalT > 0))) {
+      return Number.POSITIVE_INFINITY;
     }
-    case 'cast_interval_ms': {
-      // Throttle gate: pass only if at least `value` ms elapsed since this skill last fired.
-      // Operator ignored. Without a skill key (e.g. preview) treat as not-yet-cast -> pass.
-      const intervalMs = parseFloat(value) || 0;
-      if (!skill) return true;
-      const last = _lastCastAt[_skillKey(skill)] || 0;
-      return (now - last) >= intervalMs;
+    const rate = Number(b.rate);
+    const effSec = rawTl > 0 && Number.isFinite(rate) && rate > 0.05 && rate !== 1 ? rawTl / rate : Math.max(0, rawTl);
+    if (effSec > bestSec) bestSec = effSec;
+  }
+  return bestSec >= 0 ? bestSec : 0;
+}
+
+function readBuffStacks(player, needleRaw) {
+  const buffs = Array.isArray(player?.buffs) ? player.buffs : [];
+  const needle = String(needleRaw || '').trim();
+  if (!needle || buffs.length === 0) return 0;
+  const allowMeta = NEEDLE_ALLOWS_META_RX.test(needle);
+  let maxStacks = 0;
+  for (let i = 0; i < buffs.length; i++) {
+    const b = buffs[i];
+    if (!b) continue;
+    if (!allowMeta) {
+      const raw = typeof b === 'string' ? b : b.name;
+      if (raw && BUFF_POSITIVE_EXCLUDE_RX.test(String(raw))) continue;
     }
-    case 'nearby_monster_count': {
-      // Count alive monsters within `radius` grid units of the target (else the player),
-      // then compare via operator/value. Radius defaults to 30 if unset (old configs).
-      const radius = parseFloat(condition.radius) || 30;
-      const cx = target && target.gridX !== undefined ? target.gridX : (player ? player.gridX : undefined);
-      const cy = target && target.gridY !== undefined ? target.gridY : (player ? player.gridY : undefined);
-      if (cx === undefined || cy === undefined) return false;
-      const r2 = radius * radius;
-      let cnt = 0;
-      for (const m of getNearbyMonsters()) {
-        if (!m.isAlive || m.gridX === undefined) continue;
-        const dx = m.gridX - cx, dy = m.gridY - cy;
-        if (dx * dx + dy * dy <= r2) cnt++;
-      }
-      actual = cnt;
-      break;
+    _singleBuffBuf[0] = b;
+    const matched = matchesBuffCondition(_singleBuffBuf, needle);
+    _singleBuffBuf[0] = null;
+    if (matched) {
+      const rawN = Number(b.charges ?? b.stacks);
+      const n = Number.isFinite(rawN) && rawN > 0 ? rawN : 1;
+      if (n > maxStacks) maxStacks = n;
     }
-    case 'nearby_deployable_count': {
-      // Count entities whose metadata path contains `stringValue` within `radius` grid units of the
-      // target (else player), then compare via operator/value. "Maintain a deployable": e.g. recast
-      // Tornado Shot only when count of "TornadoShotTornado" near the target is < 1. Anchor follows
-      // the target (the boss/pack you're firing at). Pair with cast_interval_ms to throttle.
-      const needle = (stringValue || '').toLowerCase();
-      if (!needle) return false;
-      const radius = parseFloat(condition.radius) || 60;
-      const cx = target && target.gridX !== undefined ? target.gridX : (player ? player.gridX : undefined);
-      const cy = target && target.gridY !== undefined ? target.gridY : (player ? player.gridY : undefined);
-      if (cx === undefined || cy === undefined) return false;
-      const r2 = radius * radius;
-      let cnt = 0;
-      for (const e of getNearbyDeployables()) {
-        if (e.gridX === undefined || !e.name) continue;
-        if (e.name.toLowerCase().indexOf(needle) === -1) continue;
-        const dx = e.gridX - cx, dy = e.gridY - cy;
-        if (dx * dx + dy * dy <= r2) cnt++;
-      }
-      actual = cnt;
-      break;
+  }
+  return maxStacks;
+}
+
+function readComboStacks(player) {
+  const fromBuff = Math.max(
+    readBuffStacks(player, 'tempest_bell'),
+    readBuffStacks(player, 'combo_stacks'),
+    readBuffStacks(player, 'combo')
+  );
+  const fromLedger = _rotationComboLedger.built(Date.now());
+  return Math.max(fromBuff, fromLedger);
+}
+
+const CHARGE_CUR_STAT_ID = Object.freeze({
+  endurance: 5,
+  frenzy: 6,
+  power: 7,
+});
+
+function readChargeCount(player, chargeName) {
+  const buffs = Array.isArray(player?.buffs) ? player.buffs : [];
+  const needle = chargeName.toLowerCase();
+  let total = 0;
+  for (let i = 0; i < buffs.length; i++) {
+    const b = buffs[i];
+    if (b && b.name && String(b.name).toLowerCase().includes(needle)) {
+      total = Math.max(total, Number(b.charges ?? b.stacks ?? 1) || 0);
     }
-    case 'monster_stunnable': {
-      if (!target) return false;
-      let staggerPct = 0;
-      if (target.staggerPct !== undefined) {
-        staggerPct = target.staggerPct;
-      } else if (target.staggerCurrent !== undefined && target.staggerMax > 0) {
-        staggerPct = target.staggerCurrent / target.staggerMax;
-      } else {
-        return false;
-      }
-      const stunThresh = [0.40, 0.50, 0.60, 0.70];
-      const stunRarity = target.rarity !== undefined ? target.rarity : 0;
-      return staggerPct >= stunThresh[stunRarity < 4 ? stunRarity : 0];
+  }
+  if (total <= 0) {
+    const statId = needle.includes('endurance')
+      ? CHARGE_CUR_STAT_ID.endurance
+      : needle.includes('frenzy')
+        ? CHARGE_CUR_STAT_ID.frenzy
+        : needle.includes('power')
+          ? CHARGE_CUR_STAT_ID.power
+          : 0;
+    if (statId > 0) {
+      const statMap = typeof POE2Cache.getStatMap === 'function' ? POE2Cache.getStatMap() : null;
+      const fromStat = Math.max(0, Math.trunc(readCombatStat(player, statId, statMap)));
+      if (fromStat > total) total = fromStat;
     }
+  }
+  return total;
+}
+
+function compareNumeric(actual, operator, threshold) {
+  if (!Number.isFinite(threshold)) return false;
+  if (actual === Number.POSITIVE_INFINITY) {
+    return operator === '>' || operator === '>=' || operator === '!=';
+  }
+  if (!Number.isFinite(actual)) return false;
+  switch (operator) {
+    case '>':
+      return actual > threshold;
+    case '<':
+      return actual < threshold;
+    case '>=':
+      return actual >= threshold;
+    case '<=':
+      return actual <= threshold;
+    case '==':
+      return Math.abs(actual - threshold) < 0.01;
+    case '!=':
+      return Math.abs(actual - threshold) >= 0.01;
     default:
       return false;
   }
-  
-  const threshold = parseFloat(value) || 0;
-  switch (operator) {
-    case '>': return actual > threshold;
-    case '<': return actual < threshold;
-    case '>=': return actual >= threshold;
-    case '<=': return actual <= threshold;
-    case '==': return Math.abs(actual - threshold) < 0.01;
-    case '!=': return Math.abs(actual - threshold) >= 0.01;
-    default: return false;
+}
+
+const _rbFreezeScratch = {};
+const _rbBarsScratch = {};
+const _rbChanReleaseScratch = {};
+const _rbChanArbiterScratch = {};
+
+export function readTargetFreezePct(target, poe2Api = null) {
+  if (!target) return 0;
+  const buffs = Array.isArray(target.buffs) ? target.buffs : [];
+  if (hasBuffCaseInsensitive(buffs, 'frozen')) return 100;
+  const actorPtr = Number(target.actorComponentPtr || 0);
+  const api = poe2Api || (typeof POE2Cache.getRawPOE2 === 'function' ? POE2Cache.getRawPOE2() : null);
+  if (!api || !isUserPtr(actorPtr)) return 0;
+  if (POE2Cache.inLoadingTransition || !isInGameMemorySafe(api)) return 0;
+  const frz = readActorFreezeBuildup(api, actorPtr, _rbFreezeScratch);
+  return frz.isValid && frz.buildupPct !== null ? frz.buildupPct : 0;
+}
+
+function evalMonsterCondition(type, condition, target) {
+  if (!target) return _condHandled(false);
+  if (type === 'monster_health_pct') {
+    const mh = Number(target.healthMax);
+    const ch = Number(target.healthCurrent);
+    if (!Number.isFinite(mh) || mh <= 0 || !Number.isFinite(ch)) return _condHandled(false);
+    return _condActual((ch / mh) * 100);
   }
+  if (type === 'monster_max_health') return _condActual(Number(target.healthMax) || 0);
+  if (type === 'monster_current_health') return _condActual(Number(target.healthCurrent) || 0);
+  if (type === 'monster_rarity') return _condActual(Number(target.rarity) || 0);
+  if (type === 'monster_has_buff' || type === 'monster_missing_buff') {
+    const needle = String(condition.stringValue || '').trim();
+    if (!needle) return _condHandled(false);
+    const buffs = Array.isArray(target.buffs) ? target.buffs : [];
+    const present = hasBuffCaseInsensitive(buffs, needle);
+    return _condHandled(type === 'monster_has_buff' ? present : !present);
+  }
+  if (type === 'monster_debuff_time_left') {
+    const needle = String(condition.stringValue || '').trim();
+    if (!needle) return _condHandled(false);
+    return _condActual(readBuffTimeLeftSec(target, needle));
+  }
+  if (type === 'monster_cullable') {
+    const mh = Number(target.healthMax);
+    const ch = Number(target.healthCurrent);
+    if (!Number.isFinite(mh) || mh <= 0 || !Number.isFinite(ch) || ch <= 0) return _condHandled(false);
+    const cullThresh = [0.3, 0.2, 0.1, 0.05];
+    const r = Math.max(0, Math.min(3, Number(target.rarity) || 0));
+    return _condHandled(ch / mh <= cullThresh[r]);
+  }
+  if (type === 'monster_stunnable') {
+    if (target.isPrimedForStun === true) return _condHandled(true);
+    const buffs = Array.isArray(target.buffs) ? target.buffs : [];
+    if (hasBuffCaseInsensitive(buffs, 'primed_for_stun')) return _condHandled(true);
+    const r = Math.max(0, Math.min(3, Number(target.rarity) || 0));
+    if (Number.isFinite(target.staggerCurrent) && Number.isFinite(target.staggerMax) && target.staggerMax > 0) {
+      const stunThresh = [0.4, 0.5, 0.6, 0.7];
+      return _condHandled(target.staggerCurrent / target.staggerMax >= stunThresh[r]);
+    }
+    const actorPtr = Number(target.actorComponentPtr || 0);
+    const api = typeof POE2Cache.getRawPOE2 === 'function' ? POE2Cache.getRawPOE2() : null;
+    if (api && isUserPtr(actorPtr) && !POE2Cache.inLoadingTransition && isInGameMemorySafe(api)) {
+      const bars = readActorBuildupBars(api, actorPtr, r, _rbBarsScratch);
+      if (bars.heavyStun.isValid) {
+        return _condHandled(Boolean(bars.heavyStun.primed));
+      }
+    }
+    return _condHandled(false);
+  }
+  if (type === 'monster_freeze_buildup_pct') {
+    return _condActual(readTargetFreezePct(target));
+  }
+  if (type === 'monster_primed_for_freeze') {
+    const buffs = Array.isArray(target.buffs) ? target.buffs : [];
+    if (hasBuffCaseInsensitive(buffs, 'frozen')) return _condHandled(false);
+    if (hasBuffCaseInsensitive(buffs, 'primed_for_freeze')) return _condHandled(true);
+    const pct = readTargetFreezePct(target);
+    return _condHandled(pct >= 80 && pct < 100);
+  }
+  return null;
+}
+
+const _condRes = { handled: false, actual: 0, result: false };
+function _condActual(actual) {
+  _condRes.handled = false;
+  _condRes.actual = actual;
+  _condRes.result = false;
+  return _condRes;
+}
+function _condHandled(result) {
+  _condRes.handled = true;
+  _condRes.actual = 0;
+  _condRes.result = result;
+  return _condRes;
+}
+
+function evalPlayerVitalCondition(type, condition, player) {
+  if (!player) return _condHandled(false);
+  if (type === 'player_health') {
+    const v = computeEffectiveVitals(POE2Cache.getRawPOE2(), player, null, POE2Cache);
+    if (!v.vitalsValid) return _condHandled(false);
+    return _condActual(v.isCiEbMom ? v.manaPct : v.isCI ? v.esPct : v.hpPct);
+  }
+  if (type === 'player_mana') return _condActual(player.manaCurrent || 0);
+  if (type === 'player_mana_pct') {
+    const v = computeEffectiveVitals(POE2Cache.getRawPOE2(), player, null, POE2Cache);
+    if (!v.vitalsValid || v.manaMax <= 0) return _condHandled(false);
+    return _condActual(v.manaPct);
+  }
+  if (type === 'player_es') {
+    const esm = Number(player.esMax);
+    const esc = Number(player.esCurrent);
+    if (!Number.isFinite(esm) || esm <= 0 || !Number.isFinite(esc)) return _condHandled(false);
+    return _condActual((esc / esm) * 100);
+  }
+  if (type === 'player_spirit_pct') {
+    const v = computeEffectiveVitals(POE2Cache.getRawPOE2(), player, null, POE2Cache);
+    if (!(v.spiritMax > 0)) return _condHandled(false);
+    return _condActual(v.spiritPct);
+  }
+  if (type === 'player_rage') return _condActual(Number(player.rageCurrent) || 0);
+  if (type === 'player_rage_pct') {
+    const rm = Number(player.rageMax);
+    const rc = Number(player.rageCurrent);
+    if (!Number.isFinite(rm) || rm <= 0 || !Number.isFinite(rc)) return _condHandled(false);
+    return _condActual((rc / rm) * 100);
+  }
+  if (type === 'player_power_charges') return _condActual(readChargeCount(player, 'power_charge'));
+  if (type === 'player_frenzy_charges') return _condActual(readChargeCount(player, 'frenzy_charge'));
+  if (type === 'player_endurance_charges') {
+    return _condActual(readChargeCount(player, 'endurance_charge'));
+  }
+  if (type === 'player_combo_stacks') {
+    return _condActual(readComboStacks(player));
+  }
+  if (type === 'player_has_buff' || type === 'player_missing_buff') {
+    const needle = String(condition.stringValue || '').trim();
+    if (!needle) return _condHandled(false);
+    const buffs = Array.isArray(player.buffs) ? player.buffs : [];
+    const present = hasBuffCaseInsensitive(buffs, needle);
+    return _condHandled(type === 'player_has_buff' ? present : !present);
+  }
+  if (type === 'player_buff_stacks') {
+    const needle = String(condition.stringValue || '').trim();
+    if (!needle) return _condHandled(false);
+    return _condActual(readBuffStacks(player, needle));
+  }
+  if (type === 'player_buff_time_left') {
+    const needle = String(condition.stringValue || '').trim();
+    if (!needle) return _condHandled(false);
+    return _condActual(readBuffTimeLeftSec(player, needle));
+  }
+  if (type === 'player_shapeshift_form' || type === 'player_not_shapeshift_form') {
+    const wanted = String(condition.stringValue || '').trim();
+    if (!wanted) return _condHandled(false);
+    const form = deriveShapeshiftForm(player);
+    const matched = matchesShapeshiftFormTarget(form, wanted);
+    return _condHandled(type === 'player_shapeshift_form' ? matched : !matched);
+  }
+  if (type === 'player_weapon_set') {
+    const activeWs = getActiveWeaponSetHint(player);
+    if (activeWs !== 1 && activeWs !== 2) return _condHandled(false);
+    return _condActual(activeWs);
+  }
+  return null;
+}
+
+function countNearbyDeployables(condition, player, target) {
+  const rawNeedle = String(condition.stringValue || '').trim();
+  if (!rawNeedle) return _condHandled(false);
+  const needle = rawNeedle.toLowerCase();
+  const compactNeedle = needle.replace(_RX_H5, '');
+  const aliasToken = Object.prototype.hasOwnProperty.call(DEPLOYABLE_ALIASES, compactNeedle)
+    ? DEPLOYABLE_ALIASES[compactNeedle]
+    : '';
+  const aliasLower = aliasToken ? aliasToken.toLowerCase() : '';
+  const radius = parseFloat(condition.radius) || 60;
+  const cx = target && Number.isFinite(target.gridX) ? target.gridX : player ? player.gridX : undefined;
+  const cy = target && Number.isFinite(target.gridY) ? target.gridY : player ? player.gridY : undefined;
+  if (!Number.isFinite(cx) || !Number.isFinite(cy)) return _condHandled(false);
+  const r2 = radius * radius;
+  const deps = getNearbyDeployables();
+  const sharedLen = (POE2Cache.getSharedEntities() || []).length;
+  const candidates =
+    sharedLen >= 128 && typeof POE2Cache.getEntities === 'function'
+      ? deps.concat(
+          POE2Cache.getEntities({
+            nameContains: aliasToken || rawNeedle,
+            maxDistance: Math.min(300, radius + 40),
+            lightweight: true,
+          }) || []
+        )
+      : deps;
+  const seen = sharedLen >= 128 ? new Set() : null;
+  let cnt = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    const e = candidates[i];
+    if (!e || e.isLocalPlayer || !Number.isFinite(e.gridX) || !Number.isFinite(e.gridY)) continue;
+    if (seen) {
+      const dedupKey = e.id !== undefined ? `id:${e.id}` : `${Math.round(e.gridX)},${Math.round(e.gridY)},${e.name}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+    }
+    const hay = String(e.baseEntityPath || e.path || e.name || '').toLowerCase();
+    const hayCompact = hay.replace(_RX_H5, '');
+    const matched =
+      hay.includes(needle) ||
+      (compactNeedle.length >= 3 && hayCompact.includes(compactNeedle)) ||
+      (aliasLower && hay.includes(aliasLower));
+    if (!matched) continue;
+    const dx = e.gridX - cx;
+    const dy = e.gridY - cy;
+    if (dx * dx + dy * dy <= r2) cnt++;
+  }
+  return _condActual(cnt);
+}
+
+function evalSpatialOrAmmoCondition(type, condition, player, target) {
+  if (type === 'crossbow_ammo_loaded') {
+    const t = String(condition.stringValue || '').trim();
+    return _condHandled(t.length > 0 && POE2Cache.isCrossbowAmmoLoaded(t));
+  }
+  if (type === 'crossbow_ammo_not_loaded') {
+    const ammo = POE2Cache.getCrossbowAmmo();
+    const t = String(condition.stringValue || '').trim();
+    return _condHandled(Boolean(ammo && t.length > 0 && !POE2Cache.isCrossbowAmmoLoaded(t)));
+  }
+  if (type === 'crossbow_bolts') {
+    const ammo = POE2Cache.getCrossbowAmmo();
+    if (!ammo) return _condHandled(false);
+    return _condActual(ammo.loaded ? Number(ammo.loaded.bolts) || 0 : 0);
+  }
+  if (type === 'nearby_monster_count') {
+    const radius = parseFloat(condition.radius) || 30;
+    const cx = target && Number.isFinite(target.gridX) ? target.gridX : player ? player.gridX : undefined;
+    const cy = target && Number.isFinite(target.gridY) ? target.gridY : player ? player.gridY : undefined;
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return _condHandled(false);
+    const r2 = radius * radius;
+    let cnt = 0;
+    const mons = getNearbyMonsters();
+    for (let i = 0; i < mons.length; i++) {
+      const m = mons[i];
+      if (!m.isAlive || !Number.isFinite(m.gridX) || !Number.isFinite(m.gridY)) continue;
+      const dx = m.gridX - cx;
+      const dy = m.gridY - cy;
+      if (dx * dx + dy * dy <= r2) cnt++;
+    }
+    return _condActual(cnt);
+  }
+  if (type === 'nearby_deployable_count') {
+    return countNearbyDeployables(condition, player, target);
+  }
+  return null;
+}
+
+function evaluateCondition(condition, player, target, distance, skill, now) {
+  if (!condition || !condition.type) return false;
+  const { type, operator, value } = condition;
+  if (now === undefined) now = Date.now();
+  if (type === 'always' || type === 'perfectWindow') return true;
+
+  if (type === 'cast_interval_ms') {
+    const intervalMs = parseFloat(value) || 0;
+    if (!skill) return true;
+    return now - (_lastCastAt[_skillKey(skill)] || 0) >= intervalMs;
+  }
+
+  let res;
+  if (type === 'distance') {
+    res = _condActual(distance);
+  } else if (type.startsWith('monster_')) {
+    res = evalMonsterCondition(type, condition, target);
+  } else if (type.startsWith('player_')) {
+    res = evalPlayerVitalCondition(type, condition, player);
+  } else {
+    res = evalSpatialOrAmmoCondition(type, condition, player, target);
+  }
+
+  if (!res) return false;
+  if (res.handled) return Boolean(res.result);
+  return compareNumeric(res.actual, operator, parseFloat(value) || 0);
 }
 
 function checkConditions(skill, player, target, distance) {
   if (!skill.conditions || skill.conditions.length === 0) return true;
   const now = Date.now();
-  for (const condition of skill.conditions) {
-    if (!evaluateCondition(condition, player, target, distance, skill, now)) return false;
+  for (let i = 0; i < skill.conditions.length; i++) {
+    if (!evaluateCondition(skill.conditions[i], player, target, distance, skill, now)) return false;
   }
   return true;
 }
 
-// ============================================================================
-// ROTATION EXECUTION
-// ============================================================================
-
-/**
- * Execute rotation on target
- * Skills are looked up by NAME at runtime for shareability
- */
-// Hold-channel state (for skills like ChannelledSnipe). Set when a skill with
-// channelUntilBuff is cast; cleared when the per-skill timeout (jittered ±100ms)
-// elapses. While set, executeRotation blocks new skill casts.
-let _activeChannel = null;
-// shape: { startedAt: ms, timeoutMs: int, skillName: str, targetId: int, perfectWindow: bool, stageThreshold: int }
-
-// Channel state published for auto_dodge_core's catchall channel-hold. Transport is POE2Cache (already
-// imported here): rotation cannot reach mapper's PRIVATE autoDodgeCfg object, and importing
-// auto_dodge_core from this file would be circular (it imports buildDirectionalPacket from us).
-// channelHoldUntil = startedAt + timeoutMs: the core treats the hold as expired past this deadline, so a
-// rotation that stops ticking mid-channel can never wedge the hold on. Publishing is unconditional and
-// inert -- the behavioral gate (CATCHALL_TAME_ON) lives in the dodge core, the only reader.
-function _publishChannelHold(untilMs) {
-  try { POE2Cache.channelHoldActive = untilMs > 0; POE2Cache.channelHoldUntil = untilMs || 0; } catch (e) {}
-}
-
-// TASK-35 D -- CHANNEL THREAT-INTERRUPT: auto_dodge_core publishes the nearest UN-CC'd hostile distance
-// (POE2Cache.channelThreatD, grid units, stamped channelThreatAt) each dodge pass. A fresh read inside
-// CHANNEL_THREAT_R mid-channel = a melee already in your face with no telegraph a hazard scan can name --
-// an early partial-stage release beats a face-tank. The same read arm-guards NEW channels (cast filler
-// instead this tick; 35u = in your face, NOT the rejected 100u pre-gate). Frozen/stunned hostiles never
-// reach the bus, so the snipe-into-frozen-pack play is untouched. Bus stale/absent (dodge core not
-// scanning) = no interrupt. Flag off = both branches dead (byte-parity).
-const CHANNEL_THREAT_INTERRUPT_ON = true;
-const CHANNEL_THREAT_R = 35;
-const CHANNEL_THREAT_FRESH_MS = 250;   // dodge scans at 100/160ms -> anything older is a dead bus, not a verdict
 function _channelThreatNear() {
   if (!CHANNEL_THREAT_INTERRUPT_ON) return false;
   try {
     if (Date.now() - (POE2Cache.channelThreatAt || 0) > CHANNEL_THREAT_FRESH_MS) return false;
     const d = POE2Cache.channelThreatD;
     return typeof d === 'number' && d <= CHANNEL_THREAT_R;
-  } catch (e) { return false; }
+  } catch (_) {
+    return false;
+  }
 }
 
-// Defensive caps. If a channel survives this long, something is wrong (zone change,
-// rotation paused, executeRotation not called) — nuke without sending a stale stop.
-const _CHANNEL_STALE_MS = 5000;
-// Hard ceiling on per-skill channelTimeoutMs in case rotation JSON has garbage.
-const _CHANNEL_TIMEOUT_CAP_MS = 3000;
-const _CHANNEL_TIMEOUT_DEFAULT_MS = 1700;
-const _CHANNEL_TIMEOUT_JITTER_MS = 100;
-
-// Perfect-window detector (ChannelledSnipe). The AnimationController @ actor+0x228 holds
-// CurrentAnimationStage at +0x1A8 — it sits at 0 while idle and only exceeds the threshold (default 20)
-// during the perfect-strike window. Returns true the instant the window opens (= optimal release moment).
-// 0.5.4: REMOVED the old `animId == 1084 (SnipeChannel)` gate. The patch made the player's top-level anim
-// id read 1086 BOTH idle AND while channelling (it no longer flips to a distinct SnipeChannel id), so the
-// gate bailed before ever reading the stage -> "we don't grab it on the flash". Anim ids also drift every
-// patch. The STAGE is the real, drift-proof channel/window signal (live-confirmed: 0 idle -> 23 in-window),
-// and _activeChannel.perfectWindow (armed ONLY for Snipe) + the 300ms cast guard already scope this read to
-// the Snipe channel. Pure offset reads: no hooks.
 function _perfectWindowOpen(player, ch) {
   try {
-    const actor = player && player.actorComponentPtr;
-    if (!actor) return false;
-    const ctrl = poe2.readMemory(actor + 0x228, 'int64');
-    if (!ctrl || ctrl < 0x10000) return false;
-    const stage = poe2.readMemory(ctrl + 0x1A8, 'int32');
-    return typeof stage === 'number' && stage > (ch.stageThreshold || 20);
-  } catch (e) { return false; }
-}
-
-// A skill opts into perfect-window release by carrying a 'perfectWindow' condition (shown as a regular
-// condition in the builder). Read once at cast time to arm the channel.
-function _hasPerfectWindowCond(skill) {
-  return !!(skill && skill.conditions && skill.conditions.some(c => c && c.type === 'perfectWindow'));
-}
-
-// Read the live channel stage the SAME way _perfectWindowOpen does (actor+0x228 -> ctrl+0x1A8): stage > 0
-// means the actor is genuinely mid-channel in-game, so a stop action will actually break it. stage 0 /
-// unreadable means we are NOT channelling, and a stop packet there is the old stale-packet hazard -> skip
-// it. Pure offset reads, no hooks, no new RE (reuses the perfect-window read).
-function _isChannelling(player) {
-  try {
-    const actor = player && player.actorComponentPtr;
-    if (!actor) return false;
-    const ctrl = poe2.readMemory(actor + 0x228, 'int64');
-    if (!ctrl || ctrl < 0x10000) return false;
-    const stage = poe2.readMemory(ctrl + 0x1A8, 'int32');
-    return typeof stage === 'number' && stage > 0;
-  } catch (e) { return false; }
-}
-
-// True when the armed channel's cast target is dead or no longer nearby. Uses the shared per-frame entity
-// list (the same scan auto-attack runs -> free when already fetched this frame). Only consulted while a
-// channel is armed, so it adds nothing to the common no-channel path.
-function _channelTargetGone(targetId) {
-  if (!targetId) return false;   // no target recorded -> let the timeout own the release
-  try {
-    const ents = POE2Cache.getSharedEntities() || [];
-    for (const e of ents) {
-      if (!e || e.id !== targetId) continue;
-      const hp = (e.healthCurrent || 0) + (e.esCurrent || 0);
-      return e.isAlive === false || hp <= 0;   // present in the list: dead only if flagged / hp<=0
+    if (!player) return false;
+    const api = POE2Cache.getRawPOE2();
+    const anim =
+      api && !POE2Cache.inLoadingTransition && isInGameMemorySafe(api) ? readAnimationStage(api, player) : null;
+    if (anim && typeof anim.stage === 'number' && anim.stage > (ch.stageThreshold || 20)) {
+      return true;
     }
-    return true;   // id no longer in the nearby list -> gone
-  } catch (e) { return false; }
+    if (
+      typeof player.animationProgress === 'number' &&
+      typeof player.animationDuration === 'number' &&
+      player.animationDuration > 0
+    ) {
+      const frac = player.animationProgress / player.animationDuration;
+      if (frac >= 0.85 && frac <= 0.99) return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
 }
 
-// Release the armed channel + clear the published hold. Sends a stop ONLY when we are actually mid-channel
-// (see _isChannelling) -- a stop while not channelling is the stale-packet hazard the old stale path
-// guarded against, preserved here. Perfect-window release stays inline in channelArbiterTick (stage is
-// above threshold there, so a stop is unconditionally correct).
+function _hasPerfectWindowCond(skill) {
+  return !!(skill && skill.conditions && skill.conditions.some((c) => c && c.type === 'perfectWindow'));
+}
+
+function _isChannelTargetDead(e) {
+  if (e.isAlive === false || e.isDead === true) return true;
+  const maxHp = Number(e.healthMax);
+  const maxEs = Number(e.esMax);
+  const hasPool = (Number.isFinite(maxHp) && maxHp > 0) || (Number.isFinite(maxEs) && maxEs > 0);
+  if (hasPool) {
+    const hp = (Number(e.healthCurrent) || 0) + (Number(e.esCurrent) || 0);
+    return hp <= 0;
+  }
+  return false;
+}
+
+function _findTargetInList(list, targetId) {
+  if (!Array.isArray(list)) return null;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (e && e.id === targetId) return e;
+  }
+  return null;
+}
+
+function _channelTargetGone(targetId) {
+  if (!targetId) return false;
+  try {
+    const cachedHit =
+      (typeof POE2Cache.getHostileMonsters === 'function' &&
+        _findTargetInList(POE2Cache.getHostileMonsters(300), targetId)) ||
+      (typeof POE2Cache.getSharedEntities === 'function' && _findTargetInList(POE2Cache.getSharedEntities(), targetId));
+    if (cachedHit) {
+      if (_activeChannel) _activeChannel.missFrames = 0;
+      return _isChannelTargetDead(cachedHit);
+    }
+    const allMons = POE2Cache.getEntities({ type: 'Monster', maxDistance: 300, lightweight: true }) || [];
+    const allHit = _findTargetInList(allMons, targetId);
+    if (allHit) {
+      if (_activeChannel) _activeChannel.missFrames = 0;
+      return _isChannelTargetDead(allHit);
+    }
+    if (_activeChannel) {
+      _activeChannel.missFrames = (_activeChannel.missFrames || 0) + 1;
+      return _activeChannel.missFrames >= 2;
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function _hasChannelBuff(player, buffNeedle) {
+  if (!player || !buffNeedle || !Array.isArray(player.buffs)) return false;
+  return hasBuffCaseInsensitive(player.buffs, buffNeedle);
+}
+
 function _releaseChannel(player, reason) {
   const name = _activeChannel ? _activeChannel.skillName : '?';
-  const channelling = _isChannelling(player);
-  if (channelling) sendStopAction();
-  console.log(`[Rotation] Channel released: ${name} (${reason}${channelling ? ', stop' : ', no stop -- not channelling'})`);
+  const api = POE2Cache.getRawPOE2();
+  const memOk = !POE2Cache.inLoadingTransition && api && isInGameMemorySafe(api);
+  const actorState =
+    memOk && isUserPtr(player?.actorComponentPtr)
+      ? readActorChannelState(api, player.actorComponentPtr, _rbChanReleaseScratch)
+      : null;
+  sendStopAction();
+  console.log(
+    `[Rotation] Channel released: ${name} (${reason}, stop sent, actorUsing=${!!actorState?.isUsingAbility})`
+  );
   _activeChannel = null;
   _publishChannelHold(0);
 }
 
-// Hold-channel release arbiter. MUST be O(1) when no channel is armed: it runs every frame from
-// entity_actions' per-frame path so a channel armed the tick its target dies still releases + stops even
-// though executeRotation (where these release paths used to live) stops being called once there is no
-// combat target -- that was the in-game "channelling Snipe on a corpse for 28s" wedge. executeRotation
-// also calls it at the top. Returns true while a channel is still held (caller must not start new skills),
-// false when nothing is armed or it released this tick (caller falls through to cast).
+function _maybeArmChannelRepress(key, targetId) {
+  if (!key) return false;
+  const now = Date.now();
+  if (now - _channelRepressWindowAt > CHANNEL_REPRESS_WINDOW_MS) {
+    _channelRepressWindowAt = now;
+    _channelRepressCount = 0;
+  }
+  if (_channelRepressCount >= CHANNEL_REPRESS_MAX) return false;
+  const player = POE2Cache.getLocalPlayer();
+  const live = targetId ? !_channelTargetGone(targetId) : _hasLiveHostileNear(player, 120);
+  if (!live) return false;
+  _channelRepressCount++;
+  _lastCastAt[key] = 0;
+  console.log(`[Rotation] channel dropped early -> re-press armed (${_channelRepressCount}/${CHANNEL_REPRESS_MAX})`);
+  return true;
+}
+
+export function resetChannel(reason = 'reset') {
+  _rotStallHoldUntil = 0;
+  _rotStallWakeFrame = -1;
+  _rotTickAt = 0;
+  if (_activeChannel) {
+    _releaseChannel(POE2Cache.getLocalPlayer(), reason);
+  } else {
+    _publishChannelHold(0);
+  }
+}
+
+try {
+  if (typeof POE2Cache.stopAction !== 'function') {
+    POE2Cache.stopAction = () => {
+      const hadChannel = Boolean(_activeChannel) || POE2Cache.channelHoldActive === true;
+      resetChannel('external-stop');
+      if (!hadChannel) sendStopAction();
+    };
+  }
+} catch (_) {}
+
 export function channelArbiterTick() {
-  // TASK-72 A1: stall detector at the per-frame stamp point. Player is only read on a stall frame (rare),
-  // so the O(1) no-channel path stays a timestamp compare.
-  if (STALL_WAKE_ON) {
-    const _swNow = Date.now();
-    const _swGap = _rotTickAt ? _swNow - _rotTickAt : 0;
-    _rotTickAt = _swNow;
-    if (_swGap > STALL_WAKE_GAP_MS) {
-      const _swP = POE2Cache.getLocalPlayer();
-      if (_swP && _swP.healthMax > 0 && _swP.healthCurrent / _swP.healthMax < STALL_WAKE_HP_FRAC) {
-        _rotStallHoldUntil = _swNow + STALL_WAKE_HOLD_MS;
-        if (_swNow - _rotStallLogAt > 5000) {
-          _rotStallLogAt = _swNow;
-          console.log('[Rotation] stall-wake ' + _swGap + 'ms -> casts held 1.5s');
+  if (STALL_WAKE_ON && isRotationWorldSafe()) {
+    const swFrame = POE2Cache.getFrameNumber();
+    if (!(swFrame > 0 && swFrame === _rotStallWakeFrame)) {
+      _rotStallWakeFrame = swFrame;
+      const swNow = Date.now();
+      const swGap = _rotTickAt ? swNow - _rotTickAt : 0;
+      _rotTickAt = swNow;
+      const swP = POE2Cache.getLocalPlayer();
+      const vit = swP ? computeEffectiveVitals(POE2Cache.getRawPOE2(), swP, null, POE2Cache) : null;
+      if (vit && vit.vitalsValid) {
+        const curPct = vit.guardedEhpPct;
+        const hpDrop = _rotLastVitalPct - curPct;
+        const gapThresh = Math.max(STALL_WAKE_GAP_MS, 2 * _rotTickGapEwma);
+        if (
+          swGap > gapThresh &&
+          curPct / 100 < STALL_WAKE_HP_FRAC &&
+          hpDrop >= STALL_WAKE_MIN_HP_DROP_PCT &&
+          swNow - _rotLastStallWakeAt >= STALL_WAKE_COOLDOWN_MS
+        ) {
+          _rotStallHoldUntil = swNow + STALL_WAKE_HOLD_MS;
+          _rotLastStallWakeAt = swNow;
+          if (swNow - _rotStallLogAt > 5000) {
+            _rotStallLogAt = swNow;
+            console.log(`[Rotation] stall-wake ${swGap}ms (hp -${Math.round(hpDrop)}%) -> casts held 1.5s`);
+          }
         }
+        _rotLastVitalPct = curPct;
+      }
+      if (swGap > 0) {
+        _rotTickGapEwma = 0.85 * _rotTickGapEwma + 0.15 * Math.min(swGap, 500);
       }
     }
   }
-  if (!_activeChannel) return false;                 // O(1) common path
+  if (!_activeChannel) return false;
 
-  const player = POE2Cache.getLocalPlayer();
-  if (!player) return true;                          // can't read state -> keep holding, start nothing
+  if (POE2Cache.inLoadingTransition) {
+    sendStopAction();
+    _activeChannel = null;
+    _publishChannelHold(0);
+    return false;
+  }
 
   const elapsed = Date.now() - _activeChannel.startedAt;
+  const player = POE2Cache.getLocalPlayer();
+  if (!player) {
+    if (elapsed > 500 || elapsed > _CHANNEL_STALE_MS) {
+      _activeChannel = null;
+      _publishChannelHold(0);
+      return false;
+    }
+    return true;
+  }
 
-  // Target-death fast release: Snipe's damage lands at release, so holding on a corpse is pure wedge time.
-  // 300ms guard so a target dying the same tick as the cast doesn't false-release the committed shot.
-  if (elapsed > 300 && _channelTargetGone(_activeChannel.targetId)) {
+  if (
+    player.isAlive === false ||
+    player.isDead === true ||
+    (player.healthMax > 0 && (player.healthCurrent || 0) <= 0)
+  ) {
+    _releaseChannel(player, 'player-dead');
+    return false;
+  }
+  if (hasPlayerCrowdControlBuff(player)) {
+    _releaseChannel(player, 'hard-cc');
+    return false;
+  }
+  if (_activeChannel.channelUntilBuff && _activeChannel.channelUntilBuff !== true && elapsed > 120) {
+    if (_hasChannelBuff(player, _activeChannel.channelUntilBuff)) {
+      _releaseChannel(player, `buff "${_activeChannel.channelUntilBuff}" @${elapsed}ms`);
+      return false;
+    }
+  }
+  if (_activeChannel.targetId && elapsed > 300 && _channelTargetGone(_activeChannel.targetId)) {
     _releaseChannel(player, `target gone@${elapsed}ms`);
     return false;
+  }
+  if (elapsed > 350 && player.hasActiveAction === false) {
+    const api = POE2Cache.getRawPOE2();
+    const actorState =
+      api && isInGameMemorySafe(api) && isUserPtr(player.actorComponentPtr)
+        ? readActorChannelState(api, player.actorComponentPtr, _rbChanArbiterScratch)
+        : null;
+    if (!actorState || actorState.isUsingAbility === false) {
+      const early = elapsed < _activeChannel.timeoutMs * 0.8;
+      const tgtId = _activeChannel.targetId;
+      const repressKey = _activeChannel.repressKey || '';
+      _releaseChannel(player, `server-ended@${elapsed}ms`);
+      if (early) _maybeArmChannelRepress(repressKey, tgtId);
+      return false;
+    }
   }
   if (elapsed > _CHANNEL_STALE_MS) {
     _releaseChannel(player, `stale ${elapsed}ms`);
     return false;
   }
   if (_activeChannel.perfectWindow && elapsed > 300 && _perfectWindowOpen(player, _activeChannel)) {
-    // Release the instant the perfect window opens (optimal). 300ms guard avoids a stale stage read from a
-    // previous channel firing immediately at cast. stage > threshold => definitely channelling -> stop.
-    sendStopAction();
-    console.log(`[Rotation] Channel released: ${_activeChannel.skillName} (PERFECT WINDOW @${elapsed}ms)`);
-    _activeChannel = null;
-    _publishChannelHold(0);
+    _releaseChannel(player, `PERFECT WINDOW @${elapsed}ms`);
     return false;
   }
   if (CHANNEL_THREAT_INTERRUPT_ON && elapsed > 300 && _channelThreatNear()) {
-    // TASK-35 D: trouble afoot mid-wait -- armed + pre-timeout means genuinely mid-channel, so the stop is
-    // real (same reasoning as the perfect-window release above).
-    sendStopAction();
-    let _thD = 0; try { _thD = Math.round(POE2Cache.channelThreatD || 0); } catch (e) {}
-    console.log(`[Rotation] Channel released: ${_activeChannel.skillName} (threat at ${_thD}u)`);
-    _activeChannel = null;
-    _publishChannelHold(0);
+    let thD;
+    try {
+      thD = Math.round(POE2Cache.channelThreatD || 0);
+    } catch (_) {
+      thD = 0;
+    }
+    _releaseChannel(player, `threat at ${thD}u`);
     return false;
   }
   if (elapsed >= _activeChannel.timeoutMs) {
     _releaseChannel(player, `timeout@${elapsed}ms`);
     return false;
   }
-  return true;                                       // still channeling
+  return true;
 }
 
-function executeRotation(targetEntity, distance) {
-  // Per-frame cached: ReadBuffsComponent holds a global mutex contended by the
-  // render-thread marker emitter; calling raw poe2.getLocalPlayer() every tick
-  // during _activeChannel hammered it and exposed a game-side SRW race.
-  const player = POE2Cache.getLocalPlayer();
-  if (!player) { _lastNoFireReason = 'gated'; return false; }
-
-  // DEAD gate: a dead player's casts do nothing server-side but still send packets + spam the log
-  // (observed post-death: rotation kept "Used ..." while status was Dead). Same check as the mapper's
-  // tryHandleDeathReturn. Channel release is unaffected (channelArbiterTick also runs from entity_actions).
-  if (player.healthMax > 0 && player.healthCurrent <= 0) { _lastNoFireReason = 'dead'; return false; }
-
-  // Hold-channel arbiter (extracted to channelArbiterTick, also run UNCONDITIONALLY once per frame from
-  // entity_actions so a channel armed as its target dies still releases + stops when this stops ticking).
-  // Still-channeling -> don't start anything new; released/none -> fall through to cast this tick.
-  if (channelArbiterTick()) { _lastNoFireReason = 'channeling'; return false; }
-
-  // TASK-72 A1: post-stall cast hold -- still shaky means no new casts (dodge/egress owns the moment).
-  // Placed after channelArbiterTick so the stamp above always runs even when this returns.
-  if (STALL_WAKE_ON && Date.now() < _rotStallHoldUntil) {
-    const _swFrac = player.healthMax > 0 ? player.healthCurrent / player.healthMax : 1;
-    if (_swFrac < STALL_WAKE_HP_FRAC) { _lastNoFireReason = 'stall-wake'; return false; }
-    _rotStallHoldUntil = 0;                          // recovered -> release the hold early
+function _getCooldowns(player) {
+  if (POE2Cache.inLoadingTransition) return [];
+  const api = POE2Cache.getRawPOE2();
+  if (!api || !isInGameMemorySafe(api)) return [];
+  const areaInfo = POE2Cache.getAreaInfo();
+  if (areaInfo && areaInfo.isLoaded === false) return [];
+  const pl = player || POE2Cache.getLocalPlayer();
+  const cdsFrame = POE2Cache.getFrameNumber();
+  if (cdsFrame > 0 && _cooldownsCacheFrame === cdsFrame && _cooldownsCache !== null) {
+    return _cooldownsCache;
   }
-
-  // PRIORITY FALL-THROUGH support: fetch this actor's real cooldowns once. A skill is "on
-  // cooldown" if any timer in its cooldown group (matched by marker+slot = high 16 bits of
-  // packetData) still has remaining > 0. Lets the loop skip a recharging top skill and try
-  // the next one in the priority list. Memoized per frame to avoid the native RPC + mutex
-  // contention on every cast during sustained combat.
-  const _cdsFrame = POE2Cache.getFrameNumber();
-  let _cds;
-  if (_cooldownsCacheFrame === _cdsFrame) {
-    _cds = _cooldownsCache || [];
-  } else {
-    _cds = player.actorComponentPtr ? (poe2.getCooldowns(player.actorComponentPtr) || []) : [];
-    _cooldownsCache = _cds;
-    _cooldownsCacheFrame = _cdsFrame;
+  let cds = [];
+  if (typeof api.getCooldowns === 'function') {
+    try {
+      const actorPtr = Number(pl?.actorComponentPtr) || 0;
+      cds = (isUserPtr(actorPtr) ? api.getCooldowns(actorPtr) : api.getCooldowns()) || [];
+    } catch (_) {
+      cds = [];
+    }
   }
-  const _isOnCd = (pb) => {
-    if (!pb) return false;
-    const key = (((pb[0] & 0xFF) << 8) | (pb[1] & 0xFF)) & 0xFFFF;  // marker<<8 | slot
-    for (const g of _cds) {
-      if (g && g.packetData !== undefined &&
-          (((g.packetData >>> 16) & 0xFFFF) === key) &&
-          g.timers && g.timers.some(t => t.remaining > 0.05)) return true;
+  _cooldownsCache = cds;
+  _cooldownsCacheFrame = cdsFrame;
+  return cds;
+}
+
+function _hasReliableReadinessFlags(skills) {
+  if (!Array.isArray(skills) || skills.length === 0) return false;
+  let withFlags = 0;
+  let anyTrue = false;
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i];
+    if (!s || (s.canUse === undefined && s.isReady === undefined)) continue;
+    withFlags++;
+    if (s.canUse === true || s.isReady === true || s.isDisabled === true || s.isBlocked === true) {
+      anyTrue = true;
+      break;
     }
-    return false;
-  };
+  }
+  if (withFlags >= 2 && !anyTrue) return false;
+  return withFlags > 0;
+}
 
-  // ONE-CAST-PER-FRAME: if another caller (auto-attack vs SpikenQOL bot) already cast this frame,
-  // don't let a second caller double-fire. Channel maintenance above still runs every call.
-  if (_cdsFrame === _lastCastFrame) { _lastNoFireReason = 'gated'; return false; }
+function _scanSkillListReadiness(skills, normMarker, normSlot, expectedWs, subByte = -1) {
+  if (!_hasReliableReadinessFlags(skills)) return null;
+  let fallback = null;
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i];
+    if (!s || !Array.isArray(s.packetBytes) || s.packetBytes.length < 4) continue;
+    const sm = s.packetBytes[0] === 0x85 ? 0x86 : s.packetBytes[0];
+    if (sm !== normMarker || (s.packetBytes[1] & 0xff) !== normSlot) continue;
+    const sws = resolveWeaponSetOf(s);
+    if (sws && sws !== expectedWs) continue;
+    if (s.canUse === undefined && s.isReady === undefined) continue;
+    const rec = {
+      canUse: s.canUse !== false,
+      isReady: s.isReady !== false,
+      blocked: s.isBlocked === true || s.isDisabled === true,
+    };
+    if (subByte >= 0 && (s.packetBytes[2] & 0xff) === subByte) return rec;
+    if (!fallback || (fallback.blocked && !rec.blocked)) fallback = rec;
+  }
+  return fallback;
+}
 
-  // GLOBAL post-cast gate: don't fire ANY skill within GLOBAL_MIN_CAST_GAP_MS of the last successful
-  // cast. The per-skill floor below only spaces the SAME skill; this spaces the WHOLE rotation so
-  // different skills (e.g. IceShot right after Barrage) can't fire back-to-back faster than this.
-  if (Date.now() - _lastGlobalCastAt < GLOBAL_MIN_CAST_GAP_MS) { _lastNoFireReason = 'gated'; return false; }
+function _findMatchingNativeSkillReadiness(normMarker, normSlot, expectedWs, player = null, subByte = -1) {
+  const fromActive = _scanSkillListReadiness(getActiveSkills(), normMarker, normSlot, expectedWs, subByte);
+  if (fromActive) return fromActive;
+  return _scanSkillListReadiness(_getNativeSkills(player), normMarker, normSlot, expectedWs, subByte);
+}
 
-  let anyReady = false;  // some skill's conditions passed (target IS attackable; repeat is wanted)
-  for (const skill of rotations) {
-    if (!skill.enabled) continue;
-    if (!checkConditions(skill, player, targetEntity, distance)) continue;
-    anyReady = true;
-
-    // Look up skill packet by name (runtime lookup for shareability)
-    // Try skillName first, then resolvedName
-    let packetBytes = null;
-
-    if (skill.skillName) {
-      packetBytes = getSkillPacketByName(skill.skillName);
-    }
-
-    if (!packetBytes && skill.resolvedName) {
-      packetBytes = getSkillPacketByName(skill.resolvedName);
-    }
-
-    // Fallback to stored packet bytes if name lookup fails
-    if (!packetBytes && skill.packetBytes) {
-      packetBytes = skill.packetBytes;
-    }
-
-    if (!packetBytes) {
-      console.warn(`[Rotation] Skill "${skill.name}" not found in active skills`);
-      continue;
-    }
-
-    // PRIORITY FALL-THROUGH: if this skill is on cooldown, skip it and try the NEXT skill
-    // in the priority list (previously the rotation stuck on the top ability while it recharged).
-    if (_isOnCd(packetBytes)) continue;
-
-    // TASK-35 D arm-guard: never START a channel with a threat already inside CHANNEL_THREAT_R -- skip it
-    // and let the priority loop fall through to filler this tick.
-    if (CHANNEL_THREAT_INTERRUPT_ON && skill.channelUntilBuff && _channelThreatNear()) continue;
-
-    // ATOMIC CLAIM the throttle BEFORE the (slow) sendPacket, not after. The old post-send write at
-    // L~1058 left a wide window where a second caller read a stale last-cast time and double-fired
-    // (the sub-2s spam). Claiming at selection serializes both casters against the same clock, and
-    // _skillIntervalMs floors EVERY skill (incl. those with no cast_interval_ms condition).
-    const _k = _skillKey(skill);
-    const _prevCast = _lastCastAt[_k] || 0;
-    if ((Date.now() - _prevCast) < _skillIntervalMs(skill)) continue;
-    _lastCastAt[_k] = Date.now();
-
-    // Build and send packet based on target mode
-    const targetMode = skill.targetMode || 'target';
-    let success = false;
-    
-    switch (targetMode) {
-      case 'self':
-        const selfPacket = buildSelfPacket(packetBytes);
-        success = poe2.sendPacket(selfPacket);
-        break;
-        
-      case 'direction':
-        const { dx, dy } = angleToDeltas(skill.directionAngle || 0, skill.directionDistance || 0);
-        
-        if (skill.channeled) {
-          // Use full channeling sequence for movement skills (Blink, Dodge, etc.)
-          success = executeChanneledSkill(packetBytes, dx, dy, 2);
-        } else {
-          const dirPacket = buildDirectionalPacket(packetBytes, dx, dy);
-          success = poe2.sendPacket(dirPacket);
-        }
-        break;
-        
-      case 'cursor':
-        // Get cursor position relative to player for directional skills
-        const mousePos = ImGui.getMousePos();
-        const player = poe2.getLocalPlayer();
-        if (player && player.worldX !== undefined) {
-          const playerScreen = poe2.worldToScreen(player.worldX, player.worldY, player.worldZ || 0);
-          if (playerScreen && playerScreen.visible) {
-            const screenDx = mousePos.x - playerScreen.x;
-            const screenDy = playerScreen.y - mousePos.y;
-            let cursorAngle = Math.round(Math.atan2(screenDy, screenDx) * 180 / Math.PI);
-            if (cursorAngle < 0) cursorAngle += 360;
-            
-            const cursorDeltas = angleToDeltas(cursorAngle, skill.directionDistance || 200);
-            
-            if (skill.channeled) {
-              success = executeChanneledSkill(packetBytes, cursorDeltas.dx, cursorDeltas.dy, 2);
-            } else {
-              const cursorPacket = buildDirectionalPacket(packetBytes, cursorDeltas.dx, cursorDeltas.dy);
-              success = poe2.sendPacket(cursorPacket);
-            }
-          }
-        }
-        break;
-        
-      case 'dead_target': {
-        // Find nearest dead entity (for corpse skills)
-        const deadTarget = findNearestDeadEntity(skill.directionDistance || 300);
-        if (deadTarget && deadTarget.id) {
-          const deadPacket = buildTargetPacket(packetBytes, deadTarget.id, deadTarget.gridX, deadTarget.gridY);
-          success = poe2.sendPacket(deadPacket);
-          console.log(`[Rotation] Targeting corpse: ${(deadTarget.name || 'Unknown').split('/').pop()}`);
-        } else {
-          console.log(`[Rotation] No dead entities nearby for corpse skill`);
-        }
-        break;
-      }
-        
-      case 'cursor_target': {
-        // Find entity nearest to cursor position
-        const cursorTarget = findEntityNearestToCursor(skill.directionDistance || 500);
-        if (cursorTarget && cursorTarget.id) {
-          const cursorTargetPacket = buildTargetPacket(packetBytes, cursorTarget.id, cursorTarget.gridX, cursorTarget.gridY);
-          success = poe2.sendPacket(cursorTargetPacket);
-          console.log(`[Rotation] Targeting near cursor: ${(cursorTarget.name || 'Unknown').split('/').pop()}`);
-        } else {
-          console.log(`[Rotation] No entities near cursor`);
-        }
-        break;
-      }
-        
-      case 'dead_cursor_target': {
-        // Find dead entity nearest to cursor position (for corpse skills)
-        const deadCursorTarget = findDeadEntityNearestToCursor(skill.directionDistance || 500);
-        if (deadCursorTarget && deadCursorTarget.id) {
-          const deadCursorPacket = buildTargetPacket(packetBytes, deadCursorTarget.id, deadCursorTarget.gridX, deadCursorTarget.gridY);
-          success = poe2.sendPacket(deadCursorPacket);
-          console.log(`[Rotation] Targeting corpse near cursor: ${(deadCursorTarget.name || 'Unknown').split('/').pop()}`);
-        } else {
-          console.log(`[Rotation] No corpses near cursor`);
-        }
-        break;
-      }
-        
-      case 'target':
-      default:
-        if (!targetEntity || !targetEntity.id) continue;
-        const targetPacket = buildTargetPacket(packetBytes, targetEntity.id, targetEntity.gridX, targetEntity.gridY);
-        success = poe2.sendPacket(targetPacket);
-        break;
-    }
-    
-    console.log(`[Rotation] Used ${skill.name} (${targetMode}${skill.channeled ? ', channeled' : ''}) - success=${success}`);
-
-    // Throttle was CLAIMED at selection (before sendPacket). Mark the frame consumed on success so a
-    // second caller can't double-fire this frame; on a FAILED send, roll the claim back so a real
-    // failure doesn't lock the skill out for a whole interval.
-    if (success) { _lastCastFrame = _cdsFrame; _lastGlobalCastAt = Date.now(); }
-    else _lastCastAt[_k] = _prevCast;
-
-    // Hold-channel: arm the arbiter so the next tick waits for the timeout (with
-    // ±100ms jitter to avoid lock-step rhythms) before sending stop.
-    if (success && skill.channelUntilBuff) {
-      const base = (skill.channelTimeoutMs > 0) ? skill.channelTimeoutMs : _CHANNEL_TIMEOUT_DEFAULT_MS;
-      const capped = Math.min(base, _CHANNEL_TIMEOUT_CAP_MS);
-      const jitter = Math.floor(Math.random() * (2 * _CHANNEL_TIMEOUT_JITTER_MS + 1)) - _CHANNEL_TIMEOUT_JITTER_MS;
-      _activeChannel = {
-        startedAt: Date.now(),
-        timeoutMs: capped + jitter,
-        skillName: skill.name,
-        targetId: (targetEntity && targetEntity.id) || 0,      // cast target -> target-death fast release
-        perfectWindow: _hasPerfectWindowCond(skill),           // 'perfectWindow' condition => release at window
-        channelAnimId: skill.channelAnimId || 1084,            // SnipeChannel anim id (default)
-        stageThreshold: (skill.perfectWindowStage > 0) ? skill.perfectWindowStage : 20,
-      };
-      _publishChannelHold(_activeChannel.startedAt + _activeChannel.timeoutMs);
-      console.log(`[Rotation] Channel armed: ${_activeChannel.skillName} (timeout ${_activeChannel.timeoutMs}ms${_activeChannel.perfectWindow ? ', perfect-window release' : ''})`);
-    }
-
-    _lastNoFireReason = '';
+function _isOnCd(pb, weaponIdx = 0, player = null) {
+  const norm = normalizeSkillBytes(pb, weaponIdx);
+  if (!norm) return false;
+  const cds = _getCooldowns(player);
+  const normMarker = norm[0] & 0xff;
+  const normSlot = norm[1] & 0xff;
+  const expectedWs = (weaponIdx & 1) + 1;
+  const activeWs = player ? getActiveWeaponSetHint(player) : 0;
+  const isInactiveWeaponSet = activeWs > 0 && expectedWs !== activeWs;
+  const nativeReady = _findMatchingNativeSkillReadiness(normMarker, normSlot, expectedWs, player, norm[2] & 0xff);
+  if (!isInactiveWeaponSet && nativeReady && (!nativeReady.canUse || !nativeReady.isReady || nativeReady.blocked)) {
     return true;
   }
 
-  // Nothing cast this call: record why, so auto-attack can release the game's repeating action
-  // exactly when no skill is WILLING to attack the selected target (vs merely held by cd/floor).
-  _lastNoFireReason = anyReady ? 'ready-gated' : 'no-skill-eligible';
+  const statMap = typeof POE2Cache.getStatMap === 'function' ? POE2Cache.getStatMap() : null;
+  const virtCdPct = readCombatStat(player, POE2_STAT_IDS.VIRTUAL_COOLDOWN_SPEED_PCT, statMap);
+  const baseCdPct = readCombatStat(player, POE2_STAT_IDS.COOLDOWN_RECOVERY_PCT, statMap);
+  const recoveryPct = virtCdPct !== 0 ? virtCdPct : baseCdPct;
+
+  for (let i = 0; i < cds.length; i++) {
+    const g = cds[i];
+    if (!g) continue;
+
+    const rawPd = g.packetData !== undefined ? g.packetData : g.packetId;
+    let matchesKey;
+    if (rawPd !== undefined) {
+      let gMarker = (rawPd >>> 24) & 0xff;
+      if (gMarker === 0x85) gMarker = 0x86;
+      const gSlot = (rawPd >>> 16) & 0xff;
+      matchesKey = gMarker === normMarker && gSlot === normSlot;
+    } else {
+      const slotVal = g.slot !== undefined ? g.slot : g.skillSlot;
+      let gMarker = g.marker !== undefined ? Number(g.marker) & 0xff : normMarker;
+      if (gMarker === 0x85) gMarker = 0x86;
+      matchesKey = slotVal !== undefined && Number(slotVal) === normSlot && gMarker === normMarker;
+    }
+    if (!matchesKey) continue;
+
+    if (rawPd !== undefined && (rawPd & 0xfe) === 0x40 && (rawPd & 1) !== (weaponIdx & 1)) continue;
+    if (g.weaponSet !== undefined) {
+      const rawWs = Number(g.weaponSet);
+      const normWs = (rawWs & 0xfe) === 0x40 ? (rawWs & 1) + 1 : rawWs;
+      if (normWs !== expectedWs) continue;
+    }
+
+    if (Array.isArray(g.timers) && g.timers.length > 0) {
+      const wc = computeCooldownWallClock(g, recoveryPct);
+      if (wc.onCooldown) {
+        if (nativeReady && nativeReady.canUse && nativeReady.isReady && !nativeReady.blocked) {
+          return false;
+        }
+        return true;
+      }
+      if (wc.activeCount > 0 && wc.availableUses > 0) {
+        return false;
+      }
+    }
+  }
   return false;
 }
 
-/**
- * Test cast a skill with specified parameters
- * @param {object} skill - Skill info object with packetBytes
- * @param {number} targetMode - 0=Target, 1=Self, 2=Direction
- * @param {number} angle - Direction angle in degrees
- * @param {number} distance - Direction distance
- * @param {object} targetEntity - Target entity for target mode
- * @param {boolean} channeled - Use channeling packet sequence (for Blink, Dodge, etc.)
- */
-function testCastSkill(skill, targetMode, angle, distance, targetEntity, channeled = false) {
-  const packetBytes = skill.packetBytes;
-  if (!packetBytes) {
-    console.error("[Rotation] No packet bytes for test skill");
-    return false;
+function buildRotationStepPacket(api, player, skill, packetBytes, weaponIdx, targetEntity, opts = null) {
+  let targetMode = skill.targetMode || 'target';
+  const forceCursor = !!(opts && opts.forceCursorAim);
+  const cursorAimMode = (opts && opts.cursorAimMode) || 'cursor_cone';
+  const cursorPos = (opts && opts.cursorPos) || null;
+  const cursorDist = (opts && Number(opts.castRange)) || skill.directionDistance || 200;
+
+  if (forceCursor && targetMode !== 'self' && targetMode !== 'dead_target' && targetMode !== 'dead_cursor_target') {
+    const validTarget = Boolean(targetEntity && isValidServerEntityId(targetEntity.id));
+    if (cursorAimMode === 'cursor_exact' || cursorAimMode === 'cursor_always') {
+      targetMode = 'cursor';
+    } else if (cursorAimMode === 'cursor_cone') {
+      targetMode = validTarget ? 'target' : 'cursor';
+    } else if (cursorAimMode === 'cursor_target_only') {
+      targetMode = validTarget ? 'target' : 'cursor_target';
+    }
   }
-  
+
   switch (targetMode) {
-    case 1:  // Self
-      const selfPacket = buildSelfPacket(packetBytes);
-      const selfSuccess = poe2.sendPacket(selfPacket);
-      console.log(`[Rotation] Test self-cast - success=${selfSuccess}`);
-      return selfSuccess;
-      
-    case 2:  // Direction
-      const { dx, dy } = angleToDeltas(angle, distance);
-      console.log(`[Rotation] Test: Direction ${angle}°, distance ${distance}, deltas: ${dx}, ${dy}`);
-      
-      if (channeled) {
-        // Use full channeling sequence for movement skills
-        console.log(`[Rotation] Using channeled sequence`);
-        return executeChanneledSkill(packetBytes, dx, dy, 2);
-      } else {
-        // Simple directional packet
-        const dirPacket = buildDirectionalPacket(packetBytes, dx, dy);
-        const dirSuccess = poe2.sendPacket(dirPacket);
-        console.log(`[Rotation] Test directional - success=${dirSuccess}`);
-        return dirSuccess;
+    case 'self':
+      return { pkt: buildSelfPacket(packetBytes, weaponIdx), castTargetId: 0, isCorpseCast: false };
+    case 'direction': {
+      const { dx, dy } = angleToDeltas(skill.directionAngle || 0, skill.directionDistance || 200);
+      return { pkt: buildDirectionalPacket(packetBytes, dx, dy, weaponIdx), castTargetId: 0, isCorpseCast: false };
+    }
+    case 'cursor': {
+      const mousePos =
+        cursorPos ||
+        (typeof ImGui !== 'undefined' && typeof ImGui.getMousePos === 'function' ? ImGui.getMousePos() : null);
+      if (mousePos) {
+        const cursorDeltas = projectCursorToGridDeltas(api, player, mousePos, cursorDist);
+        if (cursorDeltas) {
+          return {
+            pkt: buildDirectionalPacket(packetBytes, cursorDeltas.dx, cursorDeltas.dy, weaponIdx),
+            castTargetId: 0,
+            isCorpseCast: false,
+          };
+        }
       }
-      
-    case 0:  // Target
+      return { pkt: null, castTargetId: 0, isCorpseCast: false };
+    }
+    case 'dead_target': {
+      const deadTarget = findNearestDeadEntity(skill.directionDistance || 300);
+      if (deadTarget && deadTarget.id) {
+        return {
+          pkt: buildTargetPacket(packetBytes, deadTarget.id, deadTarget.gridX, deadTarget.gridY, weaponIdx),
+          castTargetId: deadTarget.id,
+          isCorpseCast: true,
+        };
+      }
+      return { pkt: null, castTargetId: 0, isCorpseCast: false };
+    }
+    case 'cursor_target': {
+      const cursorTarget = findAliveEntityNearestToCursor(skill.directionDistance || 500, cursorPos);
+      if (cursorTarget && cursorTarget.id) {
+        return {
+          pkt: buildTargetPacket(packetBytes, cursorTarget.id, cursorTarget.gridX, cursorTarget.gridY, weaponIdx),
+          castTargetId: cursorTarget.id,
+          isCorpseCast: false,
+        };
+      }
+      return { pkt: null, castTargetId: 0, isCorpseCast: false };
+    }
+    case 'dead_cursor_target': {
+      const deadCursor = findDeadEntityNearestToCursor(skill.directionDistance || 500, cursorPos);
+      if (deadCursor && deadCursor.id) {
+        return {
+          pkt: buildTargetPacket(packetBytes, deadCursor.id, deadCursor.gridX, deadCursor.gridY, weaponIdx),
+          castTargetId: deadCursor.id,
+          isCorpseCast: true,
+        };
+      }
+      return { pkt: null, castTargetId: 0, isCorpseCast: false };
+    }
+    case 'target':
     default:
-      if (!targetEntity || !targetEntity.id) {
-        console.error("[Rotation] No target for test skill");
-        return false;
+      if (targetEntity && isValidServerEntityId(targetEntity.id)) {
+        return {
+          pkt: buildTargetPacket(packetBytes, targetEntity.id, targetEntity.gridX, targetEntity.gridY, weaponIdx),
+          castTargetId: targetEntity.id,
+          isCorpseCast: false,
+        };
       }
-      const targetPacket = buildTargetPacket(packetBytes, targetEntity.id);
-      const targetSuccess = poe2.sendPacket(targetPacket);
-      console.log(`[Rotation] Test target cast - success=${targetSuccess}`);
-      return targetSuccess;
+      return { pkt: null, castTargetId: 0, isCorpseCast: false };
   }
 }
 
-// ============================================================================
-// PARSING HELPERS
-// ============================================================================
+function armActiveChannel(skill, castTargetId, overrideTimeoutMs = 0) {
+  const base =
+    overrideTimeoutMs > 0
+      ? overrideTimeoutMs
+      : skill.channelTimeoutMs > 0
+        ? skill.channelTimeoutMs
+        : _CHANNEL_TIMEOUT_DEFAULT_MS;
+  const capped = Math.min(base, _CHANNEL_TIMEOUT_CAP_MS);
+  const jitter =
+    overrideTimeoutMs > 0
+      ? 0
+      : Math.floor(Math.random() * (2 * _CHANNEL_TIMEOUT_JITTER_MS + 1)) - _CHANNEL_TIMEOUT_JITTER_MS;
+  _activeChannel = {
+    startedAt: Date.now(),
+    timeoutMs: Math.max(150, capped + jitter),
+    skillName: skill.name || skill.skillName || 'Channeled Skill',
+    targetId: castTargetId,
+    missFrames: 0,
+    perfectWindow: _hasPerfectWindowCond(skill),
+    channelUntilBuff: skill.channelUntilBuff || null,
+    stageThreshold: skill.perfectWindowStage > 0 ? skill.perfectWindowStage : 20,
+  };
+  _publishChannelHold(_activeChannel.startedAt + _activeChannel.timeoutMs);
+}
+
+function _resolveRotationExecContext(opts) {
+  const rawMinGap = Number(opts?.minCastGapMs);
+  const effectiveMinGapMs =
+    Number.isFinite(rawMinGap) && rawMinGap > 0
+      ? Math.max(55, Math.min(GLOBAL_MIN_CAST_GAP_MS, Math.round(rawMinGap)))
+      : DEFAULT_CAST_GAP_MS;
+  const selfOnly = Boolean(opts && opts.selfOnly === true);
+  const forceCursorExact = Boolean(
+    opts && opts.forceCursorAim && (opts.cursorAimMode === 'cursor_exact' || opts.cursorAimMode === 'cursor_always')
+  );
+  return { effectiveMinGapMs, selfOnly, forceCursorExact };
+}
+
+function lookupNativeSkillUseTime(player, matched, skill) {
+  if (!player) return 0;
+  const nativeList = _getNativeSkills(player);
+  if (!Array.isArray(nativeList) || nativeList.length === 0) return 0;
+  const wantTypeId = Number(matched?.typeId ?? skill?.typeId ?? 0) || 0;
+  const wantSlot = Number(matched?.skillSlot ?? skill?.skillSlot ?? -1);
+  const wantName = String(matched?.skillName || matched?.resolvedName || skill?.skillName || skill?.name || '')
+    .trim()
+    .toLowerCase();
+  for (let i = 0; i < nativeList.length; i++) {
+    const ns = nativeList[i];
+    if (!ns) continue;
+    const ut = Number(ns.useTime);
+    if (!Number.isFinite(ut) || ut <= 0) continue;
+    if (wantTypeId > 0 && Number(ns.typeId) === wantTypeId) return ut;
+    if (wantSlot >= 0 && Number(ns.skillSlot) === wantSlot) return ut;
+    if (wantName) {
+      const n1 = String(ns.skillName || '').toLowerCase();
+      const n2 = String(ns.resolvedName || '').toLowerCase();
+      if (n1 === wantName || n2 === wantName) return ut;
+    }
+  }
+  return 0;
+}
+
+const COMBO_SPENDER_SKILL_RX = /tempest_?bell|culmination/i;
+
+function recordLastRotationCastMeta(skill, matched, isChanneledHold, targetId, castAt, player = null) {
+  let rawUt = Number(matched?.useTime ?? skill?.useTime ?? 0);
+  if (!Number.isFinite(rawUt) || rawUt <= 0) {
+    rawUt = lookupNativeSkillUseTime(player, matched, skill);
+  }
+  const useTimeMs =
+    Number.isFinite(rawUt) && rawUt > 0 ? (rawUt <= 15 ? Math.round(rawUt * 1000) : Math.round(rawUt)) : 0;
+  const kind = String(matched?.skillType || skill?.skillType || '').toLowerCase();
+  const nm = String(matched?.skillName || matched?.resolvedName || skill?.skillName || skill?.name || '');
+  _lastRotationCastMeta.skillName = nm;
+  _lastRotationCastMeta.skillKind = kind;
+  _lastRotationCastMeta.useTimeMs = useTimeMs;
+  _lastRotationCastMeta.isSpell = kind.includes('spell') || _RX_H6.test(nm);
+  _lastRotationCastMeta.isChannel = Boolean(isChanneledHold);
+  _lastRotationCastMeta.castAt = castAt;
+  _lastRotationCastMeta.targetId = Number(targetId) || 0;
+
+  if (COMBO_SPENDER_SKILL_RX.test(nm)) {
+    _rotationComboLedger.notePress(castAt);
+  } else if (!_lastRotationCastMeta.isSpell && !isChanneledHold && Number(targetId) > 0) {
+    _rotationComboLedger.noteStrike(castAt);
+  }
+}
+
+function _noteSetAsidePress(built, targetEntity, now) {
+  if (!built.castTargetId || !targetEntity || targetEntity.id !== built.castTargetId) return;
+  targetSetAside.syncArea(POE2Cache.areaChangeCount);
+  targetSetAside.notePress(targetEntity, now);
+}
+
+const CAST_LOG_GAP_MS = 3000;
+const _castLogAt = new Map();
+export function shouldLogCast(name, now) {
+  const key = String(name || '?');
+  const last = _castLogAt.get(key);
+  if (last !== undefined && now >= last && now - last < CAST_LOG_GAP_MS) return false;
+  if (last === undefined && _castLogAt.size >= 64) _castLogAt.clear();
+  _castLogAt.set(key, now);
+  return true;
+}
+
+function _commitRotationCastSuccess(skill, pktInfo, built, isChanneledHold, cdsFrame, player) {
+  _lastCastFrame = cdsFrame;
+  _lastGlobalCastAt = Date.now();
+  recordLastRotationCastMeta(skill, pktInfo.matched, isChanneledHold, built.castTargetId, _lastGlobalCastAt, player);
+  recordBackwardLeapCast(skill, _lastGlobalCastAt, player);
+  try {
+    POE2Cache.lastRotationCastAt = _lastGlobalCastAt;
+  } catch (_) {}
+  if (built.isCorpseCast && built.castTargetId) {
+    markCorpseConsumed(built.castTargetId, _lastGlobalCastAt);
+  }
+  const targetMode = skill.targetMode || 'target';
+  if (shouldLogCast(skill.name, _lastGlobalCastAt)) {
+    console.log(`[Rotation] Used ${skill.name} (${targetMode}${skill.channeled ? ', channeled' : ''}) - success=true`);
+  }
+  if (isChanneledHold) {
+    armActiveChannel(skill, built.castTargetId);
+  }
+  _lastNoFireReason = '';
+}
+
+const _SKIP_SILENT = '-';
+const _stepCtx = {
+  targetEntity: null,
+  distance: 0,
+  opts: null,
+  selfOnly: false,
+  forceCursorExact: false,
+  effectiveMinGapMs: 0,
+  hostileCtx: false,
+  hostileScanned: false,
+  targetInvuln: false,
+  pktInfo: null,
+  skKey: '',
+  fbCdMs: 0,
+  isChanneledHold: false,
+  now: 0,
+  api: null,
+  losChecked: false,
+  losOk: true,
+};
+
+const LOS_CACHE_MS = 100;
+const _losCache = { id: 0, at: 0, ok: true };
+function _stepTargetLosOk(player, ctx) {
+  if (ctx.losChecked) return ctx.losOk;
+  ctx.losChecked = true;
+  ctx.losOk = true;
+  const api = ctx.api;
+  const t = ctx.targetEntity;
+  if (!api || typeof api.hasLineOfFire !== 'function' || !player || !t) return true;
+  if (!Number.isFinite(t.gridX) || !Number.isFinite(t.gridY)) return true;
+  const now = Date.now();
+  if (_losCache.id === t.id && now - _losCache.at < LOS_CACHE_MS) {
+    ctx.losOk = _losCache.ok;
+    return ctx.losOk;
+  }
+  try {
+    const range = Math.max(25, Number(ctx.opts?.castRange) || 160);
+    ctx.losOk = api.hasLineOfFire(player.gridX, player.gridY, t.gridX, t.gridY, range) !== false;
+  } catch (_) {
+    ctx.losOk = true;
+  }
+  _losCache.id = t.id;
+  _losCache.at = now;
+  _losCache.ok = ctx.losOk;
+  return ctx.losOk;
+}
+
+function _stepManaShort(skill, player) {
+  if (!player) return false;
+  const max = Number(player.manaMax);
+  const cur = Number(player.manaCurrent);
+  if (!(max > 0) || !Number.isFinite(cur)) return false;
+  const cost = Number(skill?.manaCost);
+  if (cost > 0) return cur < cost;
+  return false;
+}
+
+function _manaNearlyEmpty(player) {
+  const max = Number(player?.manaMax);
+  const cur = Number(player?.manaCurrent);
+  return max > 0 && Number.isFinite(cur) && cur < max * 0.05;
+}
+
+function _mergeBlockHint(prev, why) {
+  if (why === WHY.NO_TARGET) return prev || 'no-target';
+  if (why === WHY.INVULNERABLE) return !prev || prev === 'no-target' ? 'target-invuln' : prev;
+  if (why === WHY.COOLDOWN || why === WHY.CHARGES || why === WHY.MANA) {
+    return !prev || prev === 'target-invuln' || prev === 'no-target' ? 'on-cooldown' : prev;
+  }
+  if (why === WHY.LOS) return !prev || prev === 'no-target' ? 'no-los' : prev;
+  if (why === WHY.INTERVAL) return !prev || prev === 'target-invuln' || prev === 'no-target' ? 'interval-wait' : prev;
+  return prev;
+}
+
+function _gateRotationStep(skill, player, ctx) {
+  const stepMode = skill.targetMode || 'target';
+  if (ctx.selfOnly && stepMode !== 'self') return _SKIP_SILENT;
+  if (isOffensiveStep(skill) && !ctx.hostileCtx) {
+    if (!ctx.hostileScanned) {
+      ctx.hostileScanned = true;
+      ctx.hostileCtx = _hasLiveHostileNear(player, Number(ctx.opts?.castRange) || 120);
+    }
+    if (!ctx.hostileCtx) return WHY.NO_TARGET;
+  }
+  if (ctx.targetInvuln && stepMode === 'target' && !ctx.forceCursorExact) return WHY.INVULNERABLE;
+  if (isDemonFormRetoggleBlocked(skill, player)) return WHY.GATED;
+  if (!checkConditions(skill, player, ctx.targetEntity, ctx.distance)) return WHY.CONDITION;
+  if (ctx.targetEntity && Number(skill.maxRange) > 0 && ctx.distance > Number(skill.maxRange)) return WHY.RANGE;
+  if (
+    ctx.targetEntity &&
+    stepMode === 'target' &&
+    !ctx.forceCursorExact &&
+    skill.ignoreLos !== true &&
+    !_stepTargetLosOk(player, ctx)
+  ) {
+    return WHY.LOS;
+  }
+  if (_stepManaShort(skill, player)) return WHY.MANA;
+  const pktInfo = getSkillPacketInfo(skill);
+  if (!pktInfo || !pktInfo.packetBytes) return WHY.NO_PACKET;
+  const { packetBytes, weaponIdx } = pktInfo;
+  if (shouldSkipBuiltInDodgeRoll(skill, packetBytes)) return _SKIP_SILENT;
+  if (_isOnCd(packetBytes, weaponIdx, player)) return _manaNearlyEmpty(player) ? WHY.MANA : WHY.COOLDOWN;
+  const isChanneledHold = !!(skill.channeled || skill.channelUntilBuff || _hasPerfectWindowCond(skill));
+  if (CHANNEL_THREAT_INTERRUPT_ON && isChanneledHold && _channelThreatNear()) return WHY.CHANNEL;
+  const skKey = _skillKey(skill);
+  const now = Date.now();
+  const fbCdMs = Number(skill.cooldownMs) || 0;
+  if (fbCdMs > 0 && !_hasNativeReadiness(packetBytes, weaponIdx, player)) {
+    const rd = _chargeCd.readiness(skKey, fbCdMs, skill.maxCharges, now);
+    if (!rd.ready) return rd.reason;
+  }
+  if (now - (_lastCastAt[skKey] || 0) < _skillIntervalMs(skill, ctx.effectiveMinGapMs)) return WHY.INTERVAL;
+  ctx.pktInfo = pktInfo;
+  ctx.skKey = skKey;
+  ctx.fbCdMs = fbCdMs;
+  ctx.isChanneledHold = isChanneledHold;
+  ctx.now = now;
+  return WHY.OK;
+}
+
+function executeRotation(targetEntity, distance, opts = null) {
+  if (!_rotationsLoaded && rotations.length === 0) {
+    loadRotations();
+  }
+  const api = POE2Cache.getRawPOE2();
+  const areaInfo = POE2Cache.getAreaInfo();
+  if (POE2Cache.inLoadingTransition || (api && !isInGameMemorySafe(api)) || (areaInfo && areaInfo.isLoaded === false)) {
+    if (_activeChannel) {
+      sendStopAction();
+      _activeChannel = null;
+      _publishChannelHold(0);
+    }
+    _lastNoFireReason = 'loading';
+    return false;
+  }
+
+  const player = POE2Cache.getLocalPlayer();
+  if (!player) {
+    if (_activeChannel) {
+      _activeChannel = null;
+      _publishChannelHold(0);
+    }
+    _lastNoFireReason = 'gated';
+    return false;
+  }
+
+  if (channelArbiterTick()) {
+    _lastNoFireReason = 'channeling';
+    return false;
+  }
+  const blockReason = _isPlayerActionBlocked(player);
+  if (blockReason) {
+    _lastNoFireReason = blockReason;
+    return false;
+  }
+  if (POE2Cache.isActionBusy?.('rotation_builder')) {
+    _lastNoFireReason = 'action-busy';
+    return false;
+  }
+
+  if (STALL_WAKE_ON && Date.now() < _rotStallHoldUntil) {
+    const vit = computeEffectiveVitals(api, player, null, POE2Cache);
+    if (vit.vitalsValid && vit.guardedEhpPct / 100 < STALL_WAKE_HP_FRAC) {
+      _lastNoFireReason = 'stall-wake';
+      return false;
+    }
+    _rotStallHoldUntil = 0;
+  }
+
+  const cdsFrame = POE2Cache.getFrameNumber();
+  const { effectiveMinGapMs, selfOnly, forceCursorExact } = _resolveRotationExecContext(opts);
+  _getCooldowns(player);
+  if ((cdsFrame > 0 && cdsFrame === _lastCastFrame) || Date.now() - _lastGlobalCastAt < effectiveMinGapMs) {
+    _lastNoFireReason = 'gated';
+    return false;
+  }
+  if (!opts?.ignoreCastSlot && isCastSlotBusy(player)) {
+    _lastNoFireReason = 'cast-slot-busy';
+    return false;
+  }
+
+  const activeSteps = getEffectiveRotationSteps(player);
+  if (targetEntity && liveHostileReason(targetEntity) !== WHY.OK) {
+    targetEntity = null;
+    distance = 0;
+  }
+  _stepCtx.targetEntity = targetEntity;
+  _stepCtx.distance = distance;
+  _stepCtx.opts = opts;
+  _stepCtx.selfOnly = selfOnly;
+  _stepCtx.forceCursorExact = forceCursorExact;
+  _stepCtx.effectiveMinGapMs = effectiveMinGapMs;
+  _stepCtx.hostileCtx = Boolean(targetEntity) || opts?.hostileNearby === true;
+  _stepCtx.hostileScanned = _stepCtx.hostileCtx || opts?.hostileNearby === false;
+  _stepCtx.targetInvuln = Boolean(targetEntity && _isTargetInvulnerable(targetEntity));
+  _stepCtx.api = api;
+  _stepCtx.losChecked = false;
+  _stepCtx.losOk = true;
+  let anyReady = false;
+  let blockHint = '';
+
+  for (let i = 0; i < activeSteps.length; i++) {
+    const skill = activeSteps[i];
+    if (!skill || !skill.enabled) continue;
+    const stepName = skill.name || skill.skillName || '';
+    const why = _gateRotationStep(skill, player, _stepCtx);
+    if (why === _SKIP_SILENT) continue;
+    if (why !== WHY.OK) {
+      _stepWhy.note(i, stepName, why);
+      blockHint = _mergeBlockHint(blockHint, why);
+      continue;
+    }
+    const { pktInfo, skKey, fbCdMs, isChanneledHold, now } = _stepCtx;
+    const { packetBytes, weaponIdx } = pktInfo;
+    const built = buildRotationStepPacket(api, player, skill, packetBytes, weaponIdx, targetEntity, opts);
+    if (!built.pkt) {
+      const mode = skill.targetMode || 'target';
+      _stepWhy.note(i, stepName, mode === 'target' || mode === 'cursor_target' ? WHY.NO_TARGET : WHY.NO_PACKET);
+      continue;
+    }
+
+    anyReady = true;
+    const prevCast = _lastCastAt[skKey] || 0;
+    _lastCastAt[skKey] = now;
+    const success = sendPacketSafe(api, built.pkt);
+    if (!success) {
+      _lastCastAt[skKey] = prevCast;
+      _stepWhy.note(i, stepName, WHY.SEND_FAILED);
+      continue;
+    }
+
+    if (fbCdMs > 0) _chargeCd.noteCast(skKey, fbCdMs, skill.maxCharges, now);
+    _stepWhy.note(i, stepName, WHY.CAST);
+    _commitRotationCastSuccess(skill, pktInfo, built, isChanneledHold, cdsFrame, player);
+    if (isChanneledHold && _activeChannel) _activeChannel.repressKey = skKey;
+    _noteSetAsidePress(built, targetEntity, now);
+    return true;
+  }
+
+  _lastNoFireReason = anyReady ? 'ready-gated' : blockHint || 'no-skill-eligible';
+  return false;
+}
+
+function _hasLiveHostileNear(player, range) {
+  if (!player || typeof POE2Cache.getHostileMonsters !== 'function') return false;
+  let list;
+  try {
+    list = POE2Cache.getHostileMonsters(Math.max(25, range));
+  } catch (_) {
+    return false;
+  }
+  return Boolean(findLiveHostile(list, { player, maxDist: Math.max(25, range) }));
+}
+
+function _hasNativeReadiness(packetBytes, weaponIdx, player) {
+  const norm = normalizeSkillBytes(packetBytes, weaponIdx);
+  if (!norm) return false;
+  return Boolean(
+    _findMatchingNativeSkillReadiness(norm[0] & 0xff, norm[1] & 0xff, (weaponIdx & 1) + 1, player, norm[2] & 0xff)
+  );
+}
+
+export function _testChannelRepress(key, targetId) {
+  return _maybeArmChannelRepress(key, targetId);
+}
+
+let _archAt = 0;
+let _archValue = '';
+export function getRotationArchetype(now = Date.now()) {
+  if (now - _archAt < 2000 && _archAt !== 0) return _archValue;
+  _archAt = now;
+  try {
+    _archValue = inferBuildArchetype(getEffectiveRotationSteps(POE2Cache.getLocalPlayer()));
+  } catch (_) {
+    _archValue = '';
+  }
+  return _archValue;
+}
+
+export function getRotationStepReasons() {
+  return _stepWhy;
+}
+
+export function testCastSkill(skill, targetMode, angle, distance, targetEntity, channeled = false, exactDeltas = null) {
+  const packetBytes = skill && skill.packetBytes;
+  if (!packetBytes) {
+    console.error('[Rotation] No packet bytes for test skill');
+    return false;
+  }
+  const api = POE2Cache.getRawPOE2();
+  const areaInfo = POE2Cache.getAreaInfo();
+  if (POE2Cache.inLoadingTransition || (api && !isInGameMemorySafe(api)) || (areaInfo && areaInfo.isLoaded === false)) {
+    return false;
+  }
+  const player = POE2Cache.getLocalPlayer();
+  if (player && _isPlayerActionBlocked(player)) return false;
+  const weaponIdx = skill.weaponSet ? (skill.weaponSet - 1) & 1 : packetBytes[3] & 1;
+
+  if (targetMode === 1) {
+    return sendPacketSafe(api, buildSelfPacket(packetBytes, weaponIdx));
+  }
+  if (targetMode === 2) {
+    const { dx, dy } = exactDeltas || angleToDeltas(angle, distance);
+    const ok = channeled
+      ? executeChanneledSkill(packetBytes, dx, dy, 0, weaponIdx)
+      : sendPacketSafe(api, buildDirectionalPacket(packetBytes, dx, dy, weaponIdx));
+    if (ok && channeled) {
+      armActiveChannel(skill, 0, 800);
+    }
+    return ok;
+  }
+  if (!targetEntity || !targetEntity.id) {
+    console.error('[Rotation] No target for test skill');
+    return false;
+  }
+  const targetPacket = buildTargetPacket(
+    packetBytes,
+    targetEntity.id,
+    targetEntity.gridX,
+    targetEntity.gridY,
+    weaponIdx
+  );
+  if (!targetPacket) {
+    console.error('[Rotation] Target missing finite gridX/gridY for 23B packet');
+    return false;
+  }
+  const ok = sendPacketSafe(api, targetPacket);
+  if (ok && channeled) {
+    armActiveChannel(skill, targetEntity.id, 800);
+  }
+  return ok;
+}
 
 function parsePacketString(str) {
-  const hex = str.replace(/\s+/g, '');
+  const hex = String(str || '').replace(_RX_H3, '');
   const bytes = [];
   for (let i = 0; i < hex.length && bytes.length < 4; i += 2) {
-    const byte = parseInt(hex.substr(i, 2), 16);
-    if (!isNaN(byte)) bytes.push(byte);
+    const byte = parseInt(hex.slice(i, i + 2), 16);
+    if (!Number.isNaN(byte)) bytes.push(byte);
   }
   return bytes;
 }
 
-// ============================================================================
-// UI DRAWING
-// ============================================================================
+function _rbLooksName(s) {
+  return !!s && s.length >= 2 && s.length <= 80 && _RX_H7.test(s) && _RX_H8.test(s);
+}
+
+function _rbNameAt(api, inst, off, derefs) {
+  if (!api || typeof api.readMemory !== 'function') return null;
+  if (POE2Cache.inLoadingTransition || !isInGameMemorySafe(api)) return null;
+  let p = isUserPtr(inst) ? r64(api, inst + off) || 0 : 0;
+  for (let d = 0; d < derefs && isUserPtr(p); d++) {
+    p = r64(api, p) || 0;
+  }
+  if (!isUserPtr(p) || typeof api.readWideString !== 'function') return null;
+  try {
+    const s = api.readWideString(p);
+    return _rbLooksName(s) ? s : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function dumpSkillStructs() {
+  const api = POE2Cache.getRawPOE2();
+  const skills = getActiveSkills();
+  console.log(`[SkillFinder] activeSkills count: ${skills.length}`);
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i];
+    const inst = s.skillPtr || 0;
+    const best =
+      _rbNameAt(api, inst, 0x58, 2) ||
+      _rbNameAt(api, inst, 0x70, 2) ||
+      _rbNameAt(api, inst, 0x48, 1) ||
+      s.resolvedName ||
+      null;
+    const tid = '0x' + (s.typeId || 0).toString(16).toUpperCase().padStart(4, '0');
+    console.log(
+      `[SkillFinder] [${i}] tid=${tid} ws${s.weaponSet}/sl${s.skillSlot} best=${JSON.stringify(best)} ge=${JSON.stringify(s.grantedEffect || '')}`
+    );
+  }
+}
+
+function isPlaceholderSkill(skill) {
+  if (!skill) return true;
+  if (skill.skillName === 'Unusable' || skill.skillName === 'DoNothing') return true;
+  return isBuiltInDodgeRollSkill(skill);
+}
+
+function drawDirectionAimDial(ImGuiObj, id, angleVar, radius = 44) {
+  if (!ImGuiObj || typeof ImGuiObj.getWindowDrawList !== 'function') return false;
+  const dl = ImGuiObj.getWindowDrawList();
+  if (!dl || typeof ImGuiObj.getCursorScreenPos !== 'function' || typeof ImGuiObj.invisibleButton !== 'function') {
+    return false;
+  }
+
+  let changed = false;
+  const pad = 12;
+  const boxSize = (radius + pad) * 2;
+  const pos = ImGuiObj.getCursorScreenPos();
+  safeInvisibleButton(ImGuiObj, `##aim_dial_${id}`, boxSize, boxSize);
+  const active = typeof ImGuiObj.isItemActive === 'function' ? !!ImGuiObj.isItemActive() : false;
+  const hovered = typeof ImGuiObj.isItemHovered === 'function' ? !!ImGuiObj.isItemHovered() : false;
+
+  const cx = pos.x + boxSize * 0.5;
+  const cy = pos.y + boxSize * 0.5;
+  let deg = Number(angleVar?.value ?? angleVar ?? 0) || 0;
+  deg = ((Math.round(deg) % 360) + 360) % 360;
+
+  if (active && typeof ImGuiObj.getMousePos === 'function') {
+    const mp = ImGuiObj.getMousePos();
+    if (mp && Number.isFinite(mp.x) && Number.isFinite(mp.y)) {
+      const dx = mp.x - cx;
+      const dy = cy - mp.y;
+      if (Math.hypot(dx, dy) > 2) {
+        let nextDeg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+        if (nextDeg < 0) nextDeg += 360;
+        if (nextDeg !== deg) {
+          deg = nextDeg;
+          if (angleVar && typeof angleVar === 'object') angleVar.value = deg;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const colWell = colorToU32(PALETTE.bgWell);
+  const colRing = colorToU32(active || hovered ? PALETTE.gold : PALETTE.border);
+  const colGold = colorToU32(PALETTE.goldBright);
+  const colGoldGlow = colorToU32(PALETTE.gold[0], PALETTE.gold[1], PALETTE.gold[2], 0.25);
+  const colMuted = colorToU32(PALETTE.textMuted);
+  const colText = colorToU32(PALETTE.textPrimary);
+
+  if (typeof dl.addCircleFilled === 'function') dl.addCircleFilled({ x: cx, y: cy }, radius, colWell, 32);
+  if (typeof dl.addCircle === 'function') dl.addCircle({ x: cx, y: cy }, radius, colRing, 32, active ? 2.0 : 1.4);
+
+  drawCircularGraduation(dl, { x: cx, y: cy }, radius - 7, radius, 0, Math.PI * 2, {
+    majorDiv: 4,
+    mediumDiv: 2,
+    minorDiv: 2,
+    majorCol: colGold,
+    mediumCol: colMuted,
+    minorCol: colorToU32(PALETTE.border[0], PALETTE.border[1], PALETTE.border[2], 0.7),
+  });
+
+  if (typeof dl.addText === 'function') {
+    const cardinals = [
+      [0, 'E'],
+      [90, 'N'],
+      [180, 'W'],
+      [270, 'S'],
+    ];
+    for (let i = 0; i < cardinals.length; i++) {
+      const a = (Number(cardinals[i][0]) * Math.PI) / 180;
+      dl.addText(
+        String(cardinals[i][1]),
+        { x: cx + Math.cos(a) * (radius + 6) - 3, y: cy - Math.sin(a) * (radius + 6) - 6 },
+        colMuted
+      );
+    }
+  }
+
+  const aimRad = (deg * Math.PI) / 180;
+  const tipX = cx + Math.cos(aimRad) * (radius - 6);
+  const tipY = cy - Math.sin(aimRad) * (radius - 6);
+  if (typeof dl.addLine === 'function') dl.addLine({ x: cx, y: cy }, { x: tipX, y: tipY }, colGold, 2.4);
+  if (typeof dl.addCircleFilled === 'function') {
+    dl.addCircleFilled({ x: tipX, y: tipY }, 6.0, colGoldGlow, 14);
+    dl.addCircleFilled({ x: tipX, y: tipY }, 3.2, colGold, 12);
+    dl.addCircleFilled({ x: cx, y: cy }, 2.5, colMuted, 10);
+  }
+  if (typeof dl.addText === 'function') {
+    dl.addText(`${deg} deg`, { x: cx - 18, y: cy + radius * 0.28 }, colText);
+  }
+  return changed;
+}
+
+function drawVectorPipelineConnector(ImGuiObj) {
+  const dl = typeof ImGuiObj.getWindowDrawList === 'function' ? ImGuiObj.getWindowDrawList() : null;
+  if (!dl || typeof ImGuiObj.getCursorScreenPos !== 'function' || typeof ImGuiObj.dummy !== 'function') return;
+  const pos = ImGuiObj.getCursorScreenPos();
+  safeDummy(ImGuiObj, 120, 12);
+  const cx = pos.x + 22;
+  const col = colorToU32(PALETTE.gold[0], PALETTE.gold[1], PALETTE.gold[2], 0.55);
+  if (typeof dl.addLine === 'function') {
+    dl.addLine({ x: cx, y: pos.y + 1 }, { x: cx, y: pos.y + 8 }, col, 1.4);
+  }
+  if (typeof dl.addTriangleFilled === 'function') {
+    dl.addTriangleFilled({ x: cx - 4, y: pos.y + 6 }, { x: cx + 4, y: pos.y + 6 }, { x: cx, y: pos.y + 11 }, col);
+  }
+  if (typeof dl.addText === 'function') {
+    dl.addText('fallback', { x: cx + 10, y: pos.y - 1 }, colorToU32(PALETTE.textMuted));
+  }
+}
+
+function drawBuffAutocomplete(ImGuiObj, id, queryText, onPick) {
+  const q = String(queryText || '').trim();
+  const suggestions = [];
+  const seen = new Set();
+
+  const player = isRotationWorldSafe() ? POE2Cache.getLocalPlayer() : null;
+  if (player && Array.isArray(player.buffs)) {
+    const qLow = q.toLowerCase();
+    for (let i = 0; i < player.buffs.length && suggestions.length < 3; i++) {
+      const bn = String(player.buffs[i]?.name || '').trim();
+      if (!bn || seen.has(bn.toLowerCase())) continue;
+      if (qLow && !bn.toLowerCase().includes(qLow)) continue;
+      const meta = lookupBuffInfo(bn);
+      seen.add(bn.toLowerCase());
+      suggestions.push({
+        id: bn,
+        label: meta ? `${meta.name} [LIVE]` : `${bn} [LIVE]`,
+        tone: 'emerald',
+        tooltip: meta?.description ? `${bn} (${meta.category}): ${meta.description}` : `Active buff ID: ${bn}`,
+      });
+    }
+  }
+
+  const acKey = q || 'charge';
+  if (_buffAcQuery !== acKey) {
+    _buffAcQuery = acKey;
+    _buffAcHits = searchBuffCatalog(acKey, { limit: 6 }) || [];
+  }
+  const catalogHits = _buffAcHits;
+  for (let i = 0; i < catalogHits.length && suggestions.length < 6; i++) {
+    const b = catalogHits[i];
+    if (!b || seen.has(b.id.toLowerCase())) continue;
+    seen.add(b.id.toLowerCase());
+    suggestions.push({
+      id: b.id,
+      label: `${b.name} (${b.category})`,
+      tone: b.category === 'Debuff' || b.category === 'Hex' ? 'crimson' : b.category === 'Charge' ? 'gold' : 'cyan',
+      tooltip: b.description ? `${b.id}: ${b.description}` : `Buff ID: ${b.id}`,
+    });
+  }
+  if (suggestions.length === 0) return;
+
+  const res = uiChipGroup(ImGuiObj, `buff_ac_${id}`, suggestions, '', { multi: false, height: 20 });
+  if (res.changed && res.toggledId && typeof onPick === 'function') {
+    onPick(res.toggledId);
+  }
+}
+
+export function buildAddSkillPacketBytes(skill, wsIdx) {
+  if (!skill) return null;
+  const norm = normalizeSkillBytes(skill.packetBytes, wsIdx);
+  if (norm) return norm;
+  return Array.isArray(skill.packetBytes) && skill.packetBytes.length >= 4 ? [...skill.packetBytes] : null;
+}
+
+export function formatConditionSummary(cond) {
+  const condType = CONDITION_TYPES.find((t) => t.id === cond.type);
+  const label = condType ? condType.label : cond.type;
+  if (cond.type === 'cast_interval_ms') return `IF ${cond.value}ms since last cast`;
+  if (cond.type === 'nearby_monster_count') {
+    return `IF monsters ${cond.operator} ${cond.value} within ${cond.radius || 30}u`;
+  }
+  if (cond.type === 'nearby_deployable_count') {
+    return `IF "${cond.stringValue}" ${cond.operator} ${cond.value} within ${cond.radius || 60}u`;
+  }
+  if (cond.type === 'player_buff_stacks') {
+    return `IF "${cond.stringValue}" stacks ${cond.operator} ${cond.value}`;
+  }
+  if (cond.type === 'player_buff_time_left') {
+    return `IF player "${cond.stringValue}" time ${cond.operator} ${cond.value}s`;
+  }
+  if (cond.type === 'monster_debuff_time_left') {
+    return `IF target "${cond.stringValue}" time ${cond.operator} ${cond.value}s`;
+  }
+  if (cond.type === 'crossbow_ammo_loaded') return `IF crossbow ammo is "${cond.stringValue}"`;
+  if (cond.type === 'crossbow_ammo_not_loaded') return `IF crossbow ammo NOT "${cond.stringValue}"`;
+  if (condType?.unit === 'bool' || condType?.unit === 'none') return `IF ${label}`;
+  if (condType?.unit === 'buff_name') {
+    const meta = lookupBuffInfo(cond.stringValue);
+    const disp = meta ? `${meta.name} (${cond.stringValue})` : cond.stringValue || '';
+    return `IF ${label}: "${disp}"`;
+  }
+  const valueStr =
+    condType?.unit === 'rarity'
+      ? RARITY_LABELS[cond.value] || cond.value
+      : conditionUsesString(condType) && cond.stringValue
+        ? cond.stringValue
+        : cond.value;
+  return `IF ${label} ${cond.operator} ${valueStr}`;
+}
+
+const STRING_CONDITION_TYPES = new Set([
+  'nearby_deployable_count',
+  'player_buff_stacks',
+  'player_buff_time_left',
+  'monster_debuff_time_left',
+]);
+export function conditionUsesString(condType) {
+  if (!condType) return false;
+  const id = typeof condType === 'string' ? condType : condType.id;
+  if (STRING_CONDITION_TYPES.has(id)) return true;
+  const t = typeof condType === 'string' ? CONDITION_TYPES.find((c) => c.id === condType) : condType;
+  return Boolean(t && t.unit === 'buff_name');
+}
+
+function drawStepConditionsList(skill, player, previewTarget, previewDist, now) {
+  if (!skill.conditions || skill.conditions.length === 0) {
+    ImGui.textColored(PALETTE.textMuted, '   Unconditional fallback (always ready)');
+    return;
+  }
+  for (let c = 0; c < skill.conditions.length; c++) {
+    const cond = skill.conditions[c];
+    const pass = player ? evaluateCondition(cond, player, previewTarget, previewDist, skill, now) : true;
+    ImGui.pushID(`cond${c}`);
+    let removed = false;
+    try {
+      if (uiButton(ImGui, 'x##rmc', { variant: 'ghost', tone: 'crimson', compact: true, width: 22, height: 18 })) {
+        skill.conditions.splice(c, 1);
+        saveRotations();
+        removed = true;
+      }
+    } finally {
+      ImGui.popID();
+    }
+    if (removed) {
+      c--;
+      continue;
+    }
+    ImGui.sameLine(0, 4);
+    statusBadge(ImGui, pass ? 'PASS' : 'WAIT', pass ? 'ok' : 'muted');
+    uiWrappedText(ImGui, formatConditionSummary(cond), pass ? PALETTE.textSecondary : PALETTE.textMuted);
+  }
+}
+
+function drawStepEditorBody(skill, idx) {
+  gradientDivider(ImGui, { tone: 'gold', thickness: 1, spacingY: 4 });
+  ImGui.indent(6);
+  try {
+    if (editChannelTimeoutSkillIdx !== idx) {
+      editChannelTimeoutSkillIdx = idx;
+      editChannelTimeoutVal = skill.channelTimeoutMs || _CHANNEL_TIMEOUT_DEFAULT_MS;
+      editChannelBuffText = typeof skill.channelUntilBuff === 'string' ? skill.channelUntilBuff : '';
+    }
+    const mvChTmo = getCachedMV(ImGui, `rb_ed_chtmo_${idx}`, editChannelTimeoutVal);
+    const mvChBuf = getCachedMV(ImGui, `rb_ed_chbuf_${idx}`, editChannelBuffText);
+
+    const holdEnabled = !!skill.channelUntilBuff;
+    if (
+      uiButton(ImGui, holdEnabled ? `Hold-Channel: ON##hc_${idx}` : `Hold-Channel: OFF##hc_${idx}`, {
+        variant: holdEnabled ? 'primary' : 'secondary',
+        tone: holdEnabled ? 'amber' : 'muted',
+        compact: true,
+        tooltip: 'Hold channel active until timeout or target buff appears on player',
+      })
+    ) {
+      if (holdEnabled) {
+        delete skill.channelUntilBuff;
+      } else {
+        skill.channelUntilBuff = editChannelBuffText.trim() || true;
+        skill.channelTimeoutMs = skill.channelTimeoutMs || _CHANNEL_TIMEOUT_DEFAULT_MS;
+      }
+      saveRotations();
+    }
+    uiHelpMarker(
+      ImGui,
+      'Keeps channelled skills held until a buff appears or timeout expires, then sends 0x01BE stop.',
+      {
+        sameLine: true,
+      }
+    );
+
+    if (skill.channelUntilBuff) {
+      if (
+        uiSliderInt(ImGui, `Hold Timeout##chTmo${idx}`, mvChTmo, 150, _CHANNEL_TIMEOUT_CAP_MS, {
+          suffix: 'ms',
+          defaultVal: _CHANNEL_TIMEOUT_DEFAULT_MS,
+          tone: 'amber',
+          compact: true,
+        })
+      ) {
+        editChannelTimeoutVal = mvChTmo.value;
+        skill.channelTimeoutMs = mvChTmo.value;
+        saveRotations();
+      }
+      const bufRes = uiTextInput(ImGui, `rb_chbuf_${idx}`, mvChBuf, 'Buff ID to release on (optional)...', {
+        label: 'Release on Buff',
+        clearable: true,
+      });
+      if (bufRes.changed) {
+        editChannelBuffText = bufRes.value;
+        const txt = bufRes.value.trim();
+        skill.channelUntilBuff = txt || true;
+        saveRotations();
+      }
+      drawBuffAutocomplete(ImGui, `ed_ch_${idx}`, editChannelBuffText, (pickedId) => {
+        editChannelBuffText = pickedId;
+        mvChBuf.value = pickedId;
+        skill.channelUntilBuff = pickedId;
+        saveRotations();
+      });
+    }
+    drawConditionEditor(skill, idx);
+  } finally {
+    ImGui.unindent(6);
+  }
+}
+
+function computeStepRuntimeState(skill, pktInfo, player, previewTarget, previewDist) {
+  const onCd = pktInfo && pktInfo.packetBytes ? _isOnCd(pktInfo.packetBytes, pktInfo.weaponIdx, player) : false;
+  const condOk = player ? checkConditions(skill, player, previewTarget, previewDist) : true;
+  const isLive =
+    !!_activeChannel &&
+    (_activeChannel.skillName === skill.name || (skill.skillName && _activeChannel.skillName === skill.skillName));
+
+  if (!skill.enabled) return { label: 'OFF', tone: 'muted' };
+  if (isLive) return { label: 'LIVE', tone: 'info' };
+  if (!pktInfo) return { label: 'UNBOUND', tone: 'err' };
+  if (onCd) return { label: 'CD', tone: 'warn' };
+  if (!condOk) return { label: 'COND', tone: 'amber' };
+  return { label: 'READY', tone: 'ok' };
+}
+
+function swapStepIndices(a, b) {
+  [rotations[a], rotations[b]] = [rotations[b], rotations[a]];
+  if (editingIndex === a) editingIndex = b;
+  else if (editingIndex === b) editingIndex = a;
+  if (editChannelTimeoutSkillIdx === a) editChannelTimeoutSkillIdx = b;
+  else if (editChannelTimeoutSkillIdx === b) editChannelTimeoutSkillIdx = a;
+  saveRotations();
+}
+
+function drawPipelineStepActions(skill, i, resolvedWs, weaponSetStr, isEditing) {
+  if (
+    uiButton(ImGui, isEditing ? `Close##ed_${i}` : `Edit##ed_${i}`, {
+      variant: isEditing ? 'primary' : 'secondary',
+      tone: 'gold',
+      compact: true,
+      width: 48,
+    })
+  ) {
+    editingIndex = isEditing ? -1 : i;
+  }
+  ImGui.sameLine(0, 4);
+  if (
+    uiButton(ImGui, `Dup##dup_${i}`, {
+      variant: 'secondary',
+      tone: 'cyan',
+      compact: true,
+      width: 42,
+      tooltip: 'Duplicate this rotation step right below',
+    })
+  ) {
+    rotations.splice(i + 1, 0, deepClone(skill));
+    if (editingIndex > i) editingIndex++;
+    if (editChannelTimeoutSkillIdx > i) editChannelTimeoutSkillIdx++;
+    saveRotations();
+    return 'dup';
+  }
+  ImGui.sameLine(0, 4);
+  if (
+    uiButton(ImGui, `${weaponSetStr}##ws_${i}`, {
+      variant: 'ghost',
+      tone: resolvedWs === 2 ? 'info' : 'gold',
+      compact: true,
+      width: 44,
+      tooltip: 'Toggle Weapon Set I / II',
+    })
+  ) {
+    skill.weaponSet = resolvedWs === 2 ? 1 : 2;
+    if (Array.isArray(skill.packetBytes) && skill.packetBytes.length >= 4) {
+      skill.packetBytes = normalizeSkillBytes(skill.packetBytes, skill.weaponSet - 1);
+    }
+    saveRotations();
+  }
+  if (i > 0) {
+    ImGui.sameLine(0, 4);
+    if (uiButton(ImGui, `Up##up_${i}`, { variant: 'ghost', compact: true, width: 32 })) {
+      swapStepIndices(i, i - 1);
+    }
+  }
+  if (i < rotations.length - 1) {
+    ImGui.sameLine(0, 4);
+    if (uiButton(ImGui, `Dn##dn_${i}`, { variant: 'ghost', compact: true, width: 32 })) {
+      swapStepIndices(i, i + 1);
+    }
+  }
+  ImGui.sameLine(0, 4);
+  if (uiButton(ImGui, `Del##del_${i}`, { variant: 'danger', compact: true, width: 38 })) {
+    rotations.splice(i, 1);
+    if (editingIndex === i) editingIndex = -1;
+    else if (editingIndex > i) editingIndex--;
+    if (editChannelTimeoutSkillIdx === i) editChannelTimeoutSkillIdx = -1;
+    else if (editChannelTimeoutSkillIdx > i) editChannelTimeoutSkillIdx--;
+    saveRotations();
+    return 'del';
+  }
+  return 'none';
+}
+
+function _stepWhyFor(skill, i) {
+  const nm = skill?.name || skill?.skillName || '';
+  if (_stepWhy.names[i] === nm) return _stepWhy.codes[i];
+  for (let k = 0; k < _stepWhy.size; k++) {
+    if (_stepWhy.names[k] === nm) return _stepWhy.codes[k];
+  }
+  return '';
+}
+
+function drawPipelineSkillCard(skill, i, pktInfo, resolvedWs, player, previewTarget, previewDist, now) {
+  const st = computeStepRuntimeState(skill, pktInfo, player, previewTarget, previewDist);
+  const cardTone = skill.needsConfirm1_0 ? 'warn' : st.tone;
+  const isEditing = editingIndex === i;
+  let mutated = 'none';
+
+  withCard(ImGui, `rot_sk_${i}`, { tone: cardTone, paddingX: 9, paddingY: 6 }, () => {
+    const togVar = getCachedMV(ImGui, `rb_en_${i}`, !!skill.enabled);
+    if (uiToggle(ImGui, `##rot_en_${i}`, togVar, { tone: 'ok' })) {
+      skill.enabled = togVar.value;
+      saveRotations();
+    }
+    ImGui.sameLine(0, 6);
+    ImGui.textColored(skill.enabled ? PALETTE.textPrimary : PALETTE.textMuted, `#${i + 1} ${escImGui(skill.name)}`);
+    const weaponSetStr = resolvedWs === 2 ? 'WS II' : 'WS I';
+    const compactCard = isEmbeddedWindowMode() || getEffectiveAvailWidth(ImGui, 440) < 560;
+    if (!compactCard) ImGui.sameLine(0, 6);
+    keyBadge(ImGui, weaponSetStr, resolvedWs === 2 ? 'info' : 'gold');
+    ImGui.sameLine(0, 4);
+    statusBadge(ImGui, st.label, st.tone, { pulseDot: st.label === 'READY' || st.label === 'LIVE' });
+    ImGui.sameLine(0, 4);
+    const targetLabel = TARGET_MODES.find((m) => m.id === (skill.targetMode || 'target'))?.label || 'Target';
+    statusBadge(ImGui, targetLabel, 'info');
+    if (skill.conditions && skill.conditions.length > 0) {
+      ImGui.sameLine(0, 4);
+      statusBadge(ImGui, `${skill.conditions.length}C`, 'gold');
+    }
+    const why = _stepWhyFor(skill, i);
+    if (why && why !== WHY.CAST) {
+      ImGui.sameLine(0, 4);
+      statusBadge(ImGui, why, 'muted');
+    }
+    if (skill.channeled || skill.channelUntilBuff || _hasPerfectWindowCond(skill)) {
+      ImGui.sameLine(0, 4);
+      statusBadge(ImGui, _hasPerfectWindowCond(skill) ? 'SNIPE' : 'HOLD', 'amber');
+    }
+
+    mutated = drawPipelineStepActions(skill, i, resolvedWs, weaponSetStr, isEditing);
+    if (mutated !== 'none') return;
+
+    if (skill.needsConfirm1_0 === true) {
+      statusBadge(ImGui, '1.0 SWAPPED SKILL NAME', 'warn');
+      ImGui.sameLine(0, 6);
+      if (uiButton(ImGui, `Confirm 1.0 Skill##cfm10_${i}`, { variant: 'gold', tone: 'amber', compact: true })) {
+        const liveMatch = findSkillByName(skill.skillName || skill.resolvedName, skill);
+        if (liveMatch && liveMatch.grantedEffect) skill.grantedEffect = liveMatch.grantedEffect;
+        skill.needsConfirm1_0 = false;
+        skill.confirmed1_0 = true;
+        saveRotations();
+      }
+    }
+
+    const lookupName = skill.skillName || skill.resolvedName;
+    if (!pktInfo && (lookupName || skill.grantedEffect)) {
+      ImGui.textColored(
+        PALETTE.crimson,
+        `   Unbound: ${escImGui(lookupName || skill.grantedEffect)} (missing on ${weaponSetStr})`
+      );
+    } else if (isExpertMode() && pktInfo && pktInfo.packetBytes) {
+      const hex = pktInfo.packetBytes.map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+      ImGui.textColored(
+        pktInfo.matched ? PALETTE.emerald : PALETTE.textMuted,
+        `   ${pktInfo.matched ? 'Bound' : 'Raw'}: ${escImGui(pktInfo.matched?.skillName || lookupName || skill.name)} [${hex}]`
+      );
+    }
+
+    if (isEditing || (skill.conditions && skill.conditions.length > 0 && isExpertMode())) {
+      drawStepConditionsList(skill, player, previewTarget, previewDist, now);
+    }
+    if (isEditing) {
+      drawStepEditorBody(skill, i);
+    }
+  });
+
+  return mutated;
+}
+
+function drawSmartAutoFlowCard(player, previewTarget, previewDist) {
+  const af = getAutoFlowState(player);
+  const afEnMV = getCachedMV(ImGui, 'rb_af_enabled', af.enabled);
+  const afWsMV = getCachedMV(ImGui, 'rb_af_pref_ws', af.preferActiveWeaponSet);
+
+  withCard(
+    ImGui,
+    'rb_autoflow_card',
+    { tone: af.enabled ? 'ok' : 'muted', title: 'Smart Combat Auto-Flow (Zero Setup)' },
+    () => {
+      if (
+        uiToggle(ImGui, 'Auto-Build Combat Rotation from Hotbar##rb_af_tog', afEnMV, {
+          tone: 'ok',
+          desc: 'Automatically prioritizes Guards, Marks/Curses, Primers, Buffs, Totems, Payoffs, and Clear skills',
+        })
+      ) {
+        setAutoFlowEnabled(!!afEnMV.value);
+      }
+
+      if (af.enabled) {
+        statusBadge(
+          ImGui,
+          af.stepCount > 0 ? `LIVE (${af.stepCount} SKILLS)` : 'WAITING FOR SKILLS',
+          af.stepCount > 0 ? 'ok' : 'warn',
+          {
+            pulseDot: af.stepCount > 0,
+          }
+        );
+        ImGui.sameLine(0, 6);
+        const profPick = uiChipGroup(ImGui, 'rb_af_prof', _RB_AUTOFLOW_PROFILE_CHIPS, af.profile, {
+          multi: false,
+          height: 21,
+        });
+        if (profPick.changed && profPick.selected) {
+          setAutoFlowProfile(profPick.selected);
+        }
+
+        if (af.detected.length === 0) {
+          uiWrappedText(
+            ImGui,
+            'Enter the world with combat skills equipped on your hotbar. Auto-Flow skips Dodge Roll, Auras, and Heralds automatically.',
+            PALETTE.textMuted
+          );
+        } else {
+          const flowOrder = af.summary || 'All detected skills skipped';
+          uiWrappedText(
+            ImGui,
+            `Live Flow: ${rawDrawText(flowOrder)}`,
+            af.stepCount > 0 ? PALETTE.emerald : PALETTE.amber
+          );
+
+          const listH = Math.min(185, Math.max(62, af.detected.length * 26 + 12));
+          withChild(ImGui, 'AutoFlowDetectedList', 0, listH, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+            let activeRank = 0;
+            for (let i = 0; i < af.detected.length; i++) {
+              const item = af.detected[i];
+              if (item.included) activeRank++;
+              ImGui.pushID(`af_sk_${i}`);
+              try {
+                const btnLbl = item.included ? 'ON##af_t' : 'SKIP##af_t';
+                if (
+                  uiButton(ImGui, btnLbl, {
+                    variant: item.included ? 'primary' : 'ghost',
+                    tone: item.included ? 'emerald' : 'muted',
+                    compact: true,
+                    width: 44,
+                    height: 20,
+                    tooltip: item.included ? 'Click to exclude from Auto-Flow' : 'Click to include in Auto-Flow',
+                  })
+                ) {
+                  toggleAutoFlowSkillExcluded(item.key, item.autoExcluded);
+                }
+                ImGui.sameLine(0, 6);
+                statusBadge(ImGui, item.roleLabel, item.included ? item.roleTone : 'muted');
+                ImGui.sameLine(0, 6);
+                const rankPrefix = item.included ? `#${activeRank} ` : '';
+                ImGui.textColored(
+                  item.included ? PALETTE.textPrimary : PALETTE.textMuted,
+                  `${rankPrefix}${escImGui(item.name)}`
+                );
+                if (item.step && player) {
+                  const pktInfo = getSkillPacketInfo(item.step);
+                  const st = computeStepRuntimeState(item.step, pktInfo, player, previewTarget, previewDist);
+                  ImGui.sameLine(0, 6);
+                  statusBadge(ImGui, st.label, st.tone);
+                } else if (item.autoExcluded && !item.included) {
+                  ImGui.sameLine(0, 6);
+                  ImGui.textColored(PALETTE.textMuted, '(opt-in mobility)');
+                }
+              } finally {
+                ImGui.popID();
+              }
+            }
+          });
+
+          if (
+            uiButton(ImGui, 'Save as Custom Pipeline##rb_af_conv', {
+              variant: 'secondary',
+              tone: 'gold',
+              compact: true,
+              tooltip: 'Copies this Auto-Flow into editable custom steps and switches to Custom Pipeline mode',
+            })
+          ) {
+            convertAutoFlowToCustomPipeline(player);
+          }
+          ImGui.sameLine(0, 6);
+          if (
+            uiButton(ImGui, 'Refresh Skills##rb_af_ref', {
+              variant: 'ghost',
+              tone: 'cyan',
+              compact: true,
+            })
+          ) {
+            _autoFlowCacheSig = '';
+          }
+          if (isExpertMode()) {
+            ImGui.sameLine(0, 6);
+            if (uiToggle(ImGui, 'Active WS Only##rb_af_ws', afWsMV, { tone: 'cyan' })) {
+              _autoFlowConfig.preferActiveWeaponSet = !!afWsMV.value;
+              _autoFlowCacheSig = '';
+              saveRotations();
+            }
+          }
+        }
+      } else {
+        uiWrappedText(
+          ImGui,
+          `Using Custom Pipeline (${rotations.length} steps). Enable Smart Auto-Flow above for automatic zero-setup combat.`,
+          PALETTE.textMuted
+        );
+      }
+    }
+  );
+}
+
+export function drawSmartAutoFlowStrip(ImGuiObj, idPrefix = 'af') {
+  if (!ImGuiObj) return;
+  const worldSafe = isRotationWorldSafe();
+  const player = worldSafe ? POE2Cache.getLocalPlayer() : null;
+  const af = getAutoFlowState(player);
+  const enMV = getCachedMV(ImGuiObj, `${idPrefix}_af_en`, af.enabled);
+
+  gradientDivider(ImGuiObj, { tone: 'muted', thickness: 1, spacingY: 4 });
+  if (
+    uiToggle(ImGuiObj, `Smart Combat Auto-Flow (Zero Setup)##${idPrefix}_af_tog`, enMV, {
+      tone: 'ok',
+      help: 'Auto-builds a prioritized PoE2 1.0 skill rotation from your equipped hotbar skills (skips Dodge Roll & Auras).',
+    })
+  ) {
+    setAutoFlowEnabled(!!enMV.value);
+  }
+  if (af.enabled) {
+    const profRes = uiChipGroup(ImGuiObj, `${idPrefix}_af_prof`, _RB_AUTOFLOW_PROFILE_CHIPS, af.profile, {
+      label: 'Flow Style:',
+      multi: false,
+      height: 20,
+    });
+    if (profRes.changed && profRes.selected) {
+      setAutoFlowProfile(profRes.selected);
+    }
+    if (af.stepCount > 0) {
+      const shortFlow = af.summary.length > 74 ? `${af.summary.slice(0, 72)}..` : af.summary;
+      uiWrappedText(ImGuiObj, `Auto-Flow (${af.stepCount}): ${rawDrawText(shortFlow)}`, PALETTE.emerald);
+    } else {
+      uiWrappedText(ImGuiObj, 'Auto-Flow ready (waiting for equipped hotbar skills in-world).', PALETTE.textMuted);
+    }
+  } else {
+    statusBadge(
+      ImGuiObj,
+      rotations.length > 0 ? `CUSTOM PIPELINE (${rotations.length})` : 'CUSTOM PIPELINE EMPTY',
+      rotations.length > 0 ? 'gold' : 'warn'
+    );
+  }
+}
 
 function drawRotationBuilder() {
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Rotation Builder v2");
-  ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Skills stored by NAME for shareability");
-  ImGui.separator();
-  
-  // Sub-tabs
-  if (ImGui.beginTabBar("RotationSubTabs")) {
-    
-    // ========== ROTATION TAB ==========
-    if (ImGui.beginTabItem("Rotation")) {
-      drawRotationList();
-      ImGui.endTabItem();
-    }
-    
-    // ========== ADD SKILL TAB ==========
-    if (ImGui.beginTabItem("Add Skill")) {
-      drawAddSkillUI();
-      ImGui.endTabItem();
-    }
-    
-    // ========== TEST SKILL TAB ==========
-    if (ImGui.beginTabItem("Test Skill")) {
-      drawTestSkillUI();
-      ImGui.endTabItem();
-    }
-    
-    // ========== ENTITY SKILLS TAB ==========
-    if (ImGui.beginTabItem("Entity Skills")) {
-      drawEntitySkillsUI();
-      ImGui.endTabItem();
-    }
-    
-    // ========== MANAGE TAB ==========
-    if (ImGui.beginTabItem("Manage")) {
-      drawManageUI();
-      ImGui.endTabItem();
-    }
-
-    // ========== INSPECT TAB ==========
-    if (ImGui.beginTabItem("Inspect")) {
-      drawInspectUI();
-      ImGui.endTabItem();
-    }
-
-    ImGui.endTabBar();
+  if (!_rotationsLoaded && rotations.length === 0) {
+    loadRotations();
   }
+  const unconfirmedCount = rotations.filter((r) => r && r.needsConfirm1_0).length;
+  const wsHint = getActiveWeaponSetHint(isRotationWorldSafe() ? POE2Cache.getLocalPlayer() : null);
+  const wsLabel = wsHint === 1 ? 'WS I' : wsHint === 2 ? 'WS II' : 'WS I/II';
+  const afState = getAutoFlowState(isRotationWorldSafe() ? POE2Cache.getLocalPlayer() : null);
+
+  _RB_STUDIO_TABS[0].badge = afState.enabled ? afState.stepCount : rotations.length;
+  const mvTab = getCachedMV(ImGui, 'rb_active_subtab', activeSubTab);
+  const availW = getEffectiveAvailWidth(ImGui, 440);
+  const embedded = isEmbeddedWindowMode();
+  const tabW = embedded ? Math.max(220, availW) : Math.max(220, availW - 146);
+  activeSubTab = segmentedTabs(ImGui, 'RotationSubTabs', _RB_STUDIO_TABS, mvTab, {
+    tone: 'gold',
+    width: tabW,
+    height: 25,
+  });
+  if (!embedded) {
+    ImGui.sameLine(0, 6);
+    uiExpertToggle(ImGui, 'rb_expert_mode', { width: 134, height: 25 });
+  }
+
+  statusBadge(
+    ImGui,
+    afState.enabled ? `AUTO: ${afState.profile.toUpperCase()}` : currentRotationName,
+    afState.enabled ? 'ok' : 'gold',
+    {
+      pulseDot: afState.enabled && afState.stepCount > 0,
+    }
+  );
+  ImGui.sameLine(0, 4);
+  keyBadge(ImGui, wsLabel, wsHint === 2 ? 'info' : 'gold');
+  if (_activeChannel) {
+    ImGui.sameLine(0, 4);
+    statusBadge(ImGui, `CH: ${_activeChannel.skillName}`, 'info', { pulseDot: true });
+  }
+  if (unconfirmedCount > 0) {
+    ImGui.sameLine(0, 4);
+    statusBadge(ImGui, `${unconfirmedCount} VERIFY 1.0`, 'warn');
+  }
+  gradientDivider(ImGui, { tone: 'gold', thickness: 1, spacingY: 4 });
+
+  if (activeSubTab === 0) drawRotationList();
+  else if (activeSubTab === 1) drawAddSkillUI();
+  else if (activeSubTab === 2) drawManageUI();
+  else drawSandboxAndInspectUI();
+}
+
+function drawCustomRotationPipelineSection(player, previewTarget, previewDist) {
+  if (rotations.length === 0) {
+    uiEmptyState(
+      ImGui,
+      'No Custom Pipeline Steps',
+      'Smart Auto-Flow handles combat automatically, or add custom skills for fine-grained condition control.',
+      {
+        actionLabel: 'Add First Custom Skill##rb_empty_add',
+        onAction: () => {
+          activeSubTab = 1;
+          const mvTab = getCachedMV(ImGui, 'rb_active_subtab', activeSubTab);
+          mvTab.value = 1;
+        },
+        tone: 'gold',
+      }
+    );
+    return;
+  }
+
+  let ws1Count = 0;
+  let ws2Count = 0;
+  for (let i = 0; i < rotations.length; i++) {
+    if ((resolveWeaponSetOf(rotations[i]) || 1) === 2) ws2Count++;
+    else ws1Count++;
+  }
+
+  _RB_PIPE_WS_CHIPS[0].badge = rotations.length;
+  _RB_PIPE_WS_CHIPS[1].badge = ws1Count;
+  _RB_PIPE_WS_CHIPS[2].badge = ws2Count;
+  const wsChips = uiChipGroup(ImGui, 'rb_pipe_ws_chips', _RB_PIPE_WS_CHIPS, pipelineWsFilter, {
+    multi: false,
+    height: 22,
+  });
+  if (wsChips.changed) pipelineWsFilter = wsChips.selected;
+
+  const mvSearch = getCachedMV(ImGui, 'rb_pipe_search', pipelineSearchText);
+  const pSrch = uiSearchBox(ImGui, '##rot_pipe_search', mvSearch, 'Filter pipeline skills or conditions...');
+  if (pSrch && pSrch.changed) pipelineSearchText = pSrch.value;
+  const filterQ = String(pipelineSearchText || '')
+    .trim()
+    .toLowerCase();
+  const now = Date.now();
+  const availY = typeof ImGui.getContentRegionAvail === 'function' ? ImGui.getContentRegionAvail()?.y : 340;
+  const listH = Math.max(160, Math.min(340, Number.isFinite(availY) && availY > 60 ? availY - 8 : 340));
+
+  withChild(ImGui, 'RotationList', 0, listH, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+    for (let i = 0; i < rotations.length; i++) {
+      const skill = rotations[i];
+      if (!skill) continue;
+
+      const pktInfo = getSkillPacketInfo(skill);
+      const resolvedWs = skill.weaponSet || (pktInfo ? (pktInfo.weaponIdx & 1) + 1 : 1);
+      if (pipelineWsFilter === 'ws1' && resolvedWs !== 1) continue;
+      if (pipelineWsFilter === 'ws2' && resolvedWs !== 2) continue;
+
+      if (filterQ) {
+        const hay =
+          `${skill.name || ''} ${skill.skillName || ''} ${skill.targetMode || ''} ws${resolvedWs} ${(skill.conditions || []).map((c) => `${c.type} ${c.stringValue || ''}`).join(' ')}`.toLowerCase();
+        if (!hay.includes(filterQ)) continue;
+      }
+
+      ImGui.pushID(`step_${i}`);
+      let mutated;
+      try {
+        mutated = drawPipelineSkillCard(skill, i, pktInfo, resolvedWs, player, previewTarget, previewDist, now);
+        if (mutated === 'none' && i < rotations.length - 1 && !filterQ && pipelineWsFilter === 'all') {
+          drawVectorPipelineConnector(ImGui);
+        }
+      } finally {
+        ImGui.popID();
+      }
+      if (mutated === 'del') i--;
+      else if (mutated === 'dup') i++;
+    }
+  });
 }
 
 function drawRotationList() {
-  ImGui.text(`Rotation: ${currentRotationName} (${rotations.length} skills)`);
-  ImGui.separator();
-  
-  if (rotations.length === 0) {
-    ImGui.textColored([0.7, 0.7, 0.7, 1.0], "No skills in rotation. Go to 'Add Skill' tab.");
-    return;
+  const worldSafe = isRotationWorldSafe();
+  const player = worldSafe ? POE2Cache.getLocalPlayer() : null;
+  const mons = worldSafe ? getNearbyMonsters() : [];
+  let previewTarget = null;
+  let previewDist = 0;
+  if (player && mons.length > 0) {
+    let bestD = Infinity;
+    for (let m = 0; m < mons.length; m++) {
+      const d = Math.hypot((mons[m].gridX || 0) - player.gridX, (mons[m].gridY || 0) - player.gridY);
+      if (d < bestD) {
+        bestD = d;
+        previewTarget = mons[m];
+      }
+    }
+    previewDist = Number.isFinite(bestD) ? bestD : 0;
   }
-  
-  ImGui.beginChild("RotationList", {x: 0, y: 350}, true);
-  
-  for (let i = 0; i < rotations.length; i++) {
-    const skill = rotations[i];
-    ImGui.pushID(i);
-    
-    // Enable toggle
-    const enabledColor = skill.enabled ? [0.2, 0.7, 0.2, 1.0] : [0.5, 0.5, 0.5, 1.0];
-    ImGui.pushStyleColor(ImGui.Col.Button, enabledColor);
-    if (ImGui.button(skill.enabled ? "ON" : "OFF", {x: 35, y: 0})) {
-      skill.enabled = !skill.enabled;
-      saveRotations();
-    }
-    ImGui.popStyleColor();
-    ImGui.sameLine();
-    
-    // Skill name and info
-    const targetModeLabel = TARGET_MODES.find(m => m.id === (skill.targetMode || 'target'))?.label || 'Target';
-    const weaponSetStr = skill.weaponSet ? `W${skill.weaponSet}` : '';
-    if (skill.enabled) {
-      ImGui.textColored([0.5, 1.0, 0.5, 1.0], `${i+1}. ${skill.name}`);
-    } else {
-      ImGui.textColored([0.5, 0.5, 0.5, 1.0], `${i+1}. ${skill.name}`);
-    }
-    ImGui.sameLine();
-    ImGui.textColored([0.6, 0.6, 0.8, 1.0], `[${targetModeLabel}]`);
-    if (weaponSetStr) {
-      ImGui.sameLine();
-      ImGui.textColored([0.8, 0.8, 0.5, 1.0], `[${weaponSetStr}]`);
-    }
-    if (skill.channeled) {
-      ImGui.sameLine();
-      ImGui.textColored([0.5, 0.8, 1.0, 1.0], `[Channeled]`);
-    }
-    if (skill.channelUntilBuff) {
-      const ms = skill.channelTimeoutMs || _CHANNEL_TIMEOUT_DEFAULT_MS;
-      ImGui.sameLine();
-      ImGui.textColored([0.9, 0.7, 0.4, 1.0], `[Hold ${ms}ms]`);
-    }
-    
-    // Show skill lookup status
-    const lookupName = skill.skillName || skill.resolvedName;
-    if (lookupName) {
-      const found = findSkillByName(lookupName);
-      if (found) {
-        ImGui.textColored([0.4, 0.8, 0.4, 1.0], `   Skill: ${lookupName} (found)`);
-      } else {
-        ImGui.textColored([0.8, 0.4, 0.4, 1.0], `   Skill: ${lookupName} (NOT FOUND - check skills!)`);
+
+  drawSmartAutoFlowCard(player, previewTarget, previewDist);
+  gradientDivider(ImGui, { tone: 'muted', thickness: 1, spacingY: 4 });
+
+  if (_autoFlowConfig.enabled) {
+    withAccordion(
+      ImGui,
+      'rb_custom_pipe_acc',
+      `Custom Manual Pipeline (Advanced - ${rotations.length} steps)`,
+      { tone: 'gold', defaultOpen: false },
+      () => {
+        drawCustomRotationPipelineSection(player, previewTarget, previewDist);
       }
-    } else if (skill.typeId) {
-      // No name - show typeId and indicate it uses stored bytes
-      ImGui.textColored([1.0, 0.8, 0.3, 1.0], `   TypeID: 0x${skill.typeId.toString(16).toUpperCase()} (uses stored packet)`);
-    } else if (skill.packetBytes) {
-      // No name or typeId - show packet bytes
-      const packetStr = skill.packetBytes.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
-      ImGui.textColored([0.7, 0.7, 0.7, 1.0], `   Packet: ${packetStr}`);
-    }
-    
-    // Show conditions
-    if (skill.conditions && skill.conditions.length > 0) {
-      for (let c = 0; c < skill.conditions.length; c++) {
-        const cond = skill.conditions[c];
-        const condType = CONDITION_TYPES.find(t => t.id === cond.type);
-        const label = condType ? condType.label : cond.type;
-        
-        ImGui.pushID(`cond${c}`);
-        if (ImGui.smallButton("X")) {
-          skill.conditions.splice(c, 1);
-          saveRotations();
-        }
-        ImGui.popID();
-        ImGui.sameLine();
-        
-        let condDisplay;
-        if (cond.type === 'cast_interval_ms') {
-          condDisplay = `   IF ${cond.value}ms since last cast`;
-        } else if (cond.type === 'nearby_monster_count') {
-          condDisplay = `   IF monsters ${cond.operator} ${cond.value} within ${cond.radius || 30}`;
-        } else if (cond.type === 'nearby_deployable_count') {
-          condDisplay = `   IF "${cond.stringValue}" ${cond.operator} ${cond.value} within ${cond.radius || 60}`;
-        } else if (cond.type === 'crossbow_ammo_loaded') {
-          condDisplay = `   IF crossbow ammo loaded is "${cond.stringValue}"`;
-        } else if (cond.type === 'crossbow_ammo_not_loaded') {
-          condDisplay = `   IF crossbow ammo loaded is NOT "${cond.stringValue}"`;
-        } else if (condType?.unit === 'bool') {
-          condDisplay = `   IF ${label}`;
-        } else {
-          let valueStr = cond.stringValue || cond.value;
-          if (condType?.unit === 'rarity') valueStr = RARITY_LABELS[cond.value] || cond.value;
-          condDisplay = `   IF ${label} ${cond.operator} ${valueStr}`;
-        }
-        ImGui.textColored([0.7, 0.7, 0.7, 1.0], condDisplay);
-      }
-    } else {
-      ImGui.textColored([0.5, 0.5, 0.5, 1.0], "   (No conditions - always use)");
-    }
-    
-    // Buttons
-    const isEditing = (editingIndex === i);
-    if (ImGui.button(isEditing ? "Done" : "+Cond", {x: 50, y: 0})) {
-      editingIndex = isEditing ? -1 : i;
-    }
-    ImGui.sameLine();
-    if (ImGui.button("Del", {x: 35, y: 0})) {
-      rotations.splice(i, 1);
-      if (editingIndex === i) editingIndex = -1;
-      saveRotations();
-    }
-    ImGui.sameLine();
-    if (i > 0 && ImGui.button("Up", {x: 30, y: 0})) {
-      [rotations[i], rotations[i-1]] = [rotations[i-1], rotations[i]];
-      saveRotations();
-    }
-    ImGui.sameLine();
-    if (i < rotations.length - 1 && ImGui.button("Dn", {x: 30, y: 0})) {
-      [rotations[i], rotations[i+1]] = [rotations[i+1], rotations[i]];
-      saveRotations();
-    }
-    
-    // Condition editor
-    if (isEditing) {
-      ImGui.indent();
-      // Hold-channel timeout editor — shown only for skills with channelUntilBuff set.
-      // Lets the user tune the per-cast timeout in ms without editing rotations_v2.json.
-      // Value is clamped to [100, _CHANNEL_TIMEOUT_CAP_MS] and persisted on change.
-      if (skill.channelUntilBuff) {
-        if (editChannelTimeoutSkillIdx !== i) {
-          editChannelTimeoutSkillIdx = i;
-          editChannelTimeoutVar.value = skill.channelTimeoutMs || _CHANNEL_TIMEOUT_DEFAULT_MS;
-        }
-        ImGui.setNextItemWidth(120);
-        if (ImGui.inputInt(`Channel Timeout (ms)##chTmo${i}`, editChannelTimeoutVar)) {
-          skill.channelTimeoutMs = Math.max(100, Math.min(_CHANNEL_TIMEOUT_CAP_MS, editChannelTimeoutVar.value));
-          editChannelTimeoutVar.value = skill.channelTimeoutMs;
-          saveRotations();
-        }
-        ImGui.sameLine();
-        ImGui.textColored([0.6, 0.6, 0.6, 1.0], `(buff: ${skill.channelUntilBuff}, ±${_CHANNEL_TIMEOUT_JITTER_MS}ms jitter at cast)`);
-      }
-      drawConditionEditor(skill);
-      ImGui.unindent();
-    }
-    
-    ImGui.separator();
-    ImGui.popID();
+    );
+  } else {
+    drawCustomRotationPipelineSection(player, previewTarget, previewDist);
   }
-  
-  ImGui.endChild();
 }
 
-function drawConditionEditor(skill) {
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Add Condition:");
-  
-  // Condition type
-  ImGui.text("Type:");
-  for (let ct = 0; ct < CONDITION_TYPES.length; ct++) {
-    if (ImGui.radioButton(CONDITION_TYPES[ct].label + "##ct" + ct, selectedConditionType === ct)) {
-      selectedConditionType = ct;
+function drawConditionEditor(skill, stepIdx = 0) {
+  ImGui.textColored(PALETTE.gold, 'Quick Condition Presets:');
+  uiHelpMarker(ImGui, '1-click adds a pre-configured combat condition directly to this rotation step.', {
+    sameLine: true,
+  });
+  const pickedPreset = uiPresetStrip(ImGui, `rb_cond_pre_${stepIdx}`, CONDITION_PRESETS, '', { height: 22 });
+  if (pickedPreset) {
+    const preset = CONDITION_PRESETS.find((p) => p.id === pickedPreset);
+    if (preset) {
+      if (!skill.conditions) skill.conditions = [];
+      skill.conditions.push({ ...preset.cond });
+      saveRotations();
     }
   }
-  
-  const selectedType = CONDITION_TYPES[selectedConditionType];
-  
+
+  gradientDivider(ImGui, { tone: 'muted', thickness: 1, spacingY: 4 });
+  ImGui.textColored(PALETTE.gold, 'Custom Condition Builder:');
+  const mvCondSearch = getCachedMV(ImGui, 'rb_cond_search', condSearchText);
+  const cSrch = uiSearchBox(
+    ImGui,
+    `##cond_type_filter_${stepIdx}`,
+    mvCondSearch,
+    'Filter condition types (buff, crossbow, charge, spirit)...'
+  );
+  if (cSrch && cSrch.changed) condSearchText = cSrch.value;
+  const cq = String(condSearchText || '')
+    .trim()
+    .toLowerCase();
+
+  const visibleChips = [];
+  for (let ct = 0; ct < CONDITION_TYPES.length; ct++) {
+    const item = CONDITION_TYPES[ct];
+    if (cq && !item.label.toLowerCase().includes(cq) && !item.id.toLowerCase().includes(cq)) continue;
+    visibleChips.push({ id: String(ct), label: item.label });
+  }
+  withChild(ImGui, `##cond_type_scroll_${stepIdx}`, 0, 108, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+    const pickRes = uiChipGroup(ImGui, `rb_ct_${stepIdx}`, visibleChips, String(selectedConditionType), {
+      multi: false,
+      tone: 'gold',
+      height: 21,
+    });
+    if (pickRes.changed) selectedConditionType = Number(pickRes.selected) || 0;
+  });
+
+  const selectedType = CONDITION_TYPES[selectedConditionType] || CONDITION_TYPES[0];
   const needsValue = selectedType.unit !== 'none' && selectedType.unit !== 'bool';
-  // cast_interval_ms is a "min elapsed" gate — no operator (always >=).
-  const needsOperator = needsValue && selectedType.id !== 'cast_interval_ms';
+  const needsOperator = needsValue && selectedType.id !== 'cast_interval_ms' && selectedType.unit !== 'buff_name';
 
   if (needsOperator) {
-    ImGui.text("Operator:");
-    for (let op = 0; op < OPERATORS.length; op++) {
-      if (ImGui.radioButton(OPERATORS[op] + "##op" + op, selectedOperator === op)) {
-        selectedOperator = op;
-      }
-      if (op < OPERATORS.length - 1) ImGui.sameLine();
-    }
+    const opRes = uiChipGroup(ImGui, `rb_op_${stepIdx}`, _RB_OP_CHIPS, String(selectedOperator), {
+      multi: false,
+      tone: 'cyan',
+      height: 20,
+    });
+    if (opRes.changed) selectedOperator = Number(opRes.selected) || 0;
   }
+
+  const mvCondStr = getCachedMV(ImGui, 'rb_cond_str', conditionStringText);
+  const mvCondVal = getCachedMV(ImGui, 'rb_cond_val', conditionValueNum);
+  const mvCondRad = getCachedMV(ImGui, 'rb_cond_rad', conditionRadiusNum);
 
   if (needsValue) {
-    ImGui.text(selectedType.id === 'cast_interval_ms' ? "Interval (ms):" : "Value:");
     if (selectedType.unit === 'buff_name') {
-      ImGui.inputText("##condvalue", conditionStringValue);
+      const inp = uiTextInput(ImGui, `rb_cond_buff_${stepIdx}`, mvCondStr, 'Buff or ammo name substring...', {
+        label: 'Buff / Ammo Name',
+        clearable: true,
+      });
+      if (inp.changed) conditionStringText = inp.value;
+      if (!selectedType.id.startsWith('crossbow_')) {
+        drawBuffAutocomplete(ImGui, `cond_${stepIdx}`, conditionStringText, (pickedId) => {
+          conditionStringText = pickedId;
+          mvCondStr.value = pickedId;
+        });
+      }
     } else if (selectedType.unit === 'rarity') {
-      for (let r = 0; r < RARITY_LABELS.length; r++) {
-        if (ImGui.radioButton(RARITY_LABELS[r] + "##rar" + r, conditionValue.value === r)) {
-          conditionValue.value = r;
-        }
-        if (r < RARITY_LABELS.length - 1) ImGui.sameLine();
+      const rRes = uiChipGroup(ImGui, `rb_rar_${stepIdx}`, _RB_RARITY_CHIPS, String(Math.round(conditionValueNum)), {
+        multi: false,
+        tone: 'amber',
+        height: 21,
+      });
+      if (rRes.changed) conditionValueNum = Number(rRes.selected) || 0;
+    } else if (selectedType.unit === '%') {
+      if (
+        uiSliderFloat(ImGui, `Threshold##condpct_${stepIdx}`, mvCondVal, 0, 100, {
+          suffix: '%',
+          decimals: 0,
+          tone: 'gold',
+          compact: true,
+        })
+      ) {
+        conditionValueNum = mvCondVal.value;
+      }
+    } else if (selectedType.id === 'cast_interval_ms') {
+      if (mvCondVal.value < GLOBAL_MIN_CAST_GAP_MS) {
+        mvCondVal.value = GLOBAL_MIN_CAST_GAP_MS;
+        conditionValueNum = GLOBAL_MIN_CAST_GAP_MS;
+      }
+      if (
+        uiSliderInt(ImGui, `Min Cast Interval##condintv_${stepIdx}`, mvCondVal, GLOBAL_MIN_CAST_GAP_MS, 15000, {
+          suffix: 'ms',
+          defaultVal: 500,
+          tone: 'info',
+          compact: true,
+        })
+      ) {
+        conditionValueNum = mvCondVal.value;
       }
     } else {
-      ImGui.inputFloat("##condvalue", conditionValue, 1, 10);
+      const maxLim = selectedType.unit === 'hp' ? 1000000 : selectedType.unit === 'points' ? 10000 : 300;
+      if (
+        uiSliderFloat(ImGui, `Value##condnum_${stepIdx}`, mvCondVal, 0, maxLim, {
+          decimals: 0,
+          tone: 'gold',
+          compact: true,
+        })
+      ) {
+        conditionValueNum = mvCondVal.value;
+      }
     }
 
-    // Path substring for the maintain-a-deployable condition (e.g. "TornadoShotTornado").
+    if (
+      selectedType.id === 'player_buff_stacks' ||
+      selectedType.id === 'player_buff_time_left' ||
+      selectedType.id === 'monster_debuff_time_left'
+    ) {
+      const hintTxt =
+        selectedType.id === 'monster_debuff_time_left'
+          ? 'Debuff ID (e.g. curse, exposure)...'
+          : 'Buff ID (e.g. charged_staff_stack)...';
+      const bsInp = uiTextInput(ImGui, `rb_cond_bstk_${stepIdx}`, mvCondStr, hintTxt, {
+        label: 'Buff Name',
+        clearable: true,
+      });
+      if (bsInp.changed) conditionStringText = bsInp.value;
+      drawBuffAutocomplete(ImGui, `cond_stk_${stepIdx}`, conditionStringText, (pickedId) => {
+        conditionStringText = pickedId;
+        mvCondStr.value = pickedId;
+      });
+    }
+
     if (selectedType.id === 'nearby_deployable_count') {
-      ImGui.text("Path contains:");
-      ImGui.inputText("##conddeploypath", conditionStringValue);
+      const dp = uiTextInput(
+        ImGui,
+        `rb_dep_path_${stepIdx}`,
+        mvCondStr,
+        'Deployable metadata substring (e.g. totem)...',
+        {
+          label: 'Deployable Path',
+          clearable: true,
+        }
+      );
+      if (dp.changed) conditionStringText = dp.value;
     }
 
-    // Second slider: radius (grid units) for the nearby-count conditions.
     if (selectedType.id === 'nearby_monster_count' || selectedType.id === 'nearby_deployable_count') {
-      ImGui.text("Radius (grid units):");
-      ImGui.inputFloat("##condradius", conditionRadius, 1, 10);
+      if (
+        uiSliderFloat(ImGui, `Search Radius##condrad_${stepIdx}`, mvCondRad, 5, 250, {
+          suffix: 'u',
+          decimals: 0,
+          defaultVal: 30,
+          tone: 'cyan',
+          compact: true,
+        })
+      ) {
+        conditionRadiusNum = mvCondRad.value;
+      }
     }
   }
 
-  if (ImGui.button("Add Condition")) {
+  if (uiButton(ImGui, `Add Condition##addcond_${stepIdx}`, { variant: 'primary', tone: 'gold', width: 136 })) {
     const newCond = {
       type: selectedType.id,
       operator: OPERATORS[selectedOperator],
-      value: conditionValue.value,
-      stringValue: conditionStringValue.value
+      value: conditionValueNum,
+      stringValue: conditionUsesString(selectedType) ? conditionStringText : '',
     };
-    if (selectedType.id === 'nearby_monster_count' || selectedType.id === 'nearby_deployable_count') newCond.radius = conditionRadius.value;
+    if (selectedType.id === 'nearby_monster_count' || selectedType.id === 'nearby_deployable_count') {
+      newCond.radius = conditionRadiusNum;
+    }
     if (!skill.conditions) skill.conditions = [];
     skill.conditions.push(newCond);
     saveRotations();
   }
 }
 
-// ============================================================================
-// Skill Inspector  (Rotation Builder -> "Inspect" tab)
-// Dumps every active skill (real name, typeId, weapon set, slot, packet bytes,
-// and the +0x48/+0x58 name candidates) to the console. Button-triggered only,
-// so it costs nothing per frame. Console lines are tagged [SkillFinder].
-// ============================================================================
-function _rbIsPtr(v) {
-  return typeof v === 'number' && isFinite(v) && v > 0x10000 && v < 0x7FFFFFFFFFFF;
-}
-function _rbSafe(fn) { try { return fn(); } catch (e) { return null; } }
-function _rbU64(addr) { return _rbIsPtr(addr) ? (_rbSafe(() => poe2.readMemory(addr, 'int64')) || 0) : 0; }
-function _rbLooksName(s) {
-  return !!s && s.length >= 2 && s.length <= 80 && /^[\x20-\x7E]+$/.test(s) && /[A-Za-z]/.test(s);
-}
-function _sfLog(m) { console.log('[SkillFinder] ' + m); }
-// name = wstring reachable by following `derefs` pointer hops from inst+off.
-function _rbNameAt(inst, off, derefs) {
-  let p = _rbU64(inst + off);
-  for (let d = 0; d < derefs; d++) p = _rbU64(p);
-  if (!_rbIsPtr(p)) return null;
-  const s = _rbSafe(() => poe2.readWideString(p));
-  return _rbLooksName(s) ? s : null;
-}
-// Logs ONCE per call (button-triggered, never per-frame). All lines tagged [SkillFinder].
-// Compact one-line-per-skill table of ALL active skills + the candidate name offsets.
-function dumpSkillStructs() {
-  const skills = getActiveSkills();
-  _sfLog('========== SKILL DUMP (all) ==========');
-  _sfLog(`activeSkills count: ${skills.length}`);
-  _sfLog(`fmt: [idx] tid=typeId ws/slot | best=(proposed) cur=resolvedName | +48=base +58/+70=variant`);
-  for (let i = 0; i < skills.length; i++) {
-    const s = skills[i];
-    const inst = s.skillPtr || 0;
-    const n48 = _rbNameAt(inst, 0x48, 1);   // canonical skill id (universal)
-    const n58 = _rbNameAt(inst, 0x58, 2);   // gem variant (runic etc.)
-    const n70 = _rbNameAt(inst, 0x70, 2);
-    const best = n58 || n70 || n48 || s.resolvedName || null;   // proposed display name
-    const tid = '0x' + (s.typeId || 0).toString(16).toUpperCase().padStart(4, '0');
-    _sfLog(`[${String(i).padStart(2)}] tid=${tid} ws${s.weaponSet}/sl${s.skillSlot} | best=${JSON.stringify(best)} cur=${JSON.stringify(s.resolvedName || null)} | +48=${JSON.stringify(n48)} +58=${JSON.stringify(n58)} +70=${JSON.stringify(n70)}`);
-  }
-  _sfLog('========== END DUMP ==========');
-}
-
-// Rotation Builder -> "Inspect" tab. Just a label + button; the dump runs only on click.
-function drawInspectUI() {
-  ImGui.textColored([0.6, 0.9, 1.0, 1.0], "Skill Inspector");
-  ImGui.separator();
-  ImGui.textColored([0.8, 0.8, 0.8, 1.0], "Dumps every active skill to the console: real name, typeId,");
-  ImGui.textColored([0.8, 0.8, 0.8, 1.0], "weapon set, slot, packet bytes, and the +0x48/+0x58 name candidates.");
-  ImGui.separator();
-  if (ImGui.button("Dump Active Skills -> console", {x: 260, y: 0})) {
-    try { dumpSkillStructs(); } catch (e) { _sfLog('error: ' + e); }
-  }
-  ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Filter the console by [SkillFinder]. Runs only on click (no per-frame cost).");
-}
-
-// The game's placeholder entries (UnusablePlayer / DoNothing) are not castable skills.
-function isPlaceholderSkill(skill) {
-  return skill.skillName === 'Unusable' || skill.skillName === 'DoNothing';
-}
-
 function drawAddSkillUI() {
   const activeSkills = getActiveSkills();
-  
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Add Skill from Active Skills");
-  ImGui.separator();
-  
-  if (activeSkills.length === 0) {
-    ImGui.textColored([0.8, 0.4, 0.4, 1.0], "No active skills found!");
-    ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Make sure you're in-game with skills equipped.");
-    ImGui.separator();
-  } else {
-    // Search filter
-    ImGui.text("Search:");
-    ImGui.sameLine();
-    ImGui.inputText("##searchskill", searchSkillName);
-    
-    ImGui.separator();
-    ImGui.textColored([0.5, 1.0, 1.0, 1.0], `Found ${activeSkills.filter(s => !isPlaceholderSkill(s)).length} active skills:`);
-    
-    ImGui.beginChild("ActiveSkillsList", {x: 0, y: 200}, true);
-    
-    const search = searchSkillName.value.toLowerCase();
-    let idx = 0;
-    for (const skill of activeSkills) {
-      if (isPlaceholderSkill(skill)) {
-        idx++;
-        continue;
-      }
-      // Build display name - use skillName if available, then resolvedName, then TypeID
-      const displayName = skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
-      
-      // Filter by search (search in name OR typeId hex)
-      if (search) {
-        const nameMatch = skill.skillName && skill.skillName.toLowerCase().includes(search);
-        const typeIdMatch = skill.typeId && skill.typeId.toString(16).toLowerCase().includes(search);
-        if (!nameMatch && !typeIdMatch) {
-          idx++;
-          continue;
-        }
-      }
-      
-      ImGui.pushID(`skill${idx}`);
-      
-      const isSelected = (selectedActiveSkill === idx);
-      const packetStr = skill.packetBytes ? 
-        skill.packetBytes.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ') : 
-        'N/A';
-      
-      // Show skills with names in green, without names in yellow
-      const hasName = (skill.skillName && skill.skillName.length > 0) || (skill.resolvedName && skill.resolvedName.length > 0);
-      if (hasName) {
-        if (ImGui.selectable(`${displayName}##sel`, isSelected)) {
-          selectedActiveSkill = idx;
-        }
-      } else {
-        // No name - show in different color with indicator
-        ImGui.pushStyleColor(ImGui.Col.Text, [1.0, 0.8, 0.3, 1.0]);
-        if (ImGui.selectable(`${displayName} (no name)##sel`, isSelected)) {
-          selectedActiveSkill = idx;
-        }
-        ImGui.popStyleColor();
-      }
-      
-      if (ImGui.isItemHovered()) {
-        ImGui.beginTooltip();
-        if (skill.skillName) {
-          ImGui.text(`Name: ${skill.skillName}`);
-        }
-        if (skill.resolvedName) {
-          ImGui.text(`Action: ${skill.resolvedName}`);
-        }
-        ImGui.text(`TypeID: 0x${(skill.typeId || 0).toString(16).toUpperCase()}`);
-        ImGui.text(`Level: ${skill.skillLevel || '?'}`);
-        ImGui.text(`Slot: ${skill.skillSlot}`);
-        ImGui.text(`Weapon Set: ${skill.weaponSet || 1}`);
-        ImGui.text(`Packet: ${packetStr}`);
-        if (!hasName) {
-          ImGui.separator();
-          ImGui.textColored([1.0, 0.8, 0.3, 1.0], "Unknown action - not shareable");
-          ImGui.textColored([0.7, 0.7, 0.7, 1.0], "Will use stored packet bytes");
-        }
-        ImGui.endTooltip();
-      }
-      
-      ImGui.popID();
-      idx++;
-    }
-    
-    ImGui.endChild();
-  }
-  
-  ImGui.separator();
+  const mvSearchSkill = getCachedMV(ImGui, 'rb_searchskill', searchSkillText);
+  const mvDirAng = getCachedMV(ImGui, 'rb_dir_ang', directionAngleVal);
+  const mvDirDist = getCachedMV(ImGui, 'rb_dir_dist', directionDistanceVal);
+  const mvAddChan = getCachedMV(ImGui, 'rb_add_chan', addChanneledVal);
+  const mvAddChBuf = getCachedMV(ImGui, 'rb_add_chbuf', addChannelUntilBuffText);
+  const mvAddChTmo = getCachedMV(ImGui, 'rb_add_chtmo', addChannelTimeoutVal);
+  const mvManName = getCachedMV(ImGui, 'rb_man_name', manualSkillNameText);
+  const mvManPkt = getCachedMV(ImGui, 'rb_man_pkt', manualPacketText);
 
-  // Target mode selection
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Targeting Mode:");
-  for (let tm = 0; tm < TARGET_MODES.length; tm++) {
-    if (ImGui.radioButton(TARGET_MODES[tm].label + "##tm" + tm, selectedTargetMode === tm)) {
-      selectedTargetMode = tm;
-    }
-    if (tm < TARGET_MODES.length - 1) ImGui.sameLine();
+  sectionHeader(ImGui, 'Active Skills Picker');
+  if (activeSkills.length === 0) {
+    ImGui.textColored(PALETTE.crimson, 'No active skills found (enter game with skills equipped).');
+  } else {
+    const addWsRes = uiChipGroup(
+      ImGui,
+      'rb_add_ws_chips',
+      [
+        { id: 'all', label: 'All Sets', tone: 'gold' },
+        { id: 'ws1', label: 'WS I', tone: 'gold' },
+        { id: 'ws2', label: 'WS II', tone: 'info' },
+      ],
+      addSkillWsFilter,
+      { multi: false, height: 21 }
+    );
+    if (addWsRes.changed) addSkillWsFilter = addWsRes.selected;
+
+    const srch = uiSearchBox(
+      ImGui,
+      '##searchskill',
+      mvSearchSkill,
+      'Search active skills, grantedEffect, or TypeID...'
+    );
+    if (srch && srch.changed) searchSkillText = srch.value;
+
+    withChild(ImGui, 'ActiveSkillsList', 0, 170, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+      const search = searchSkillText.toLowerCase();
+      for (let idx = 0; idx < activeSkills.length; idx++) {
+        const skill = activeSkills[idx];
+        if (isPlaceholderSkill(skill)) continue;
+        const wsNum = resolveWeaponSetOf(skill) || 1;
+        if (addSkillWsFilter === 'ws1' && wsNum !== 1) continue;
+        if (addSkillWsFilter === 'ws2' && wsNum !== 2) continue;
+
+        const displayName =
+          skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
+        const wsTag = wsNum === 2 ? 'WS II' : 'WS I';
+        if (search) {
+          const hit =
+            displayName.toLowerCase().includes(search) ||
+            (skill.grantedEffect && skill.grantedEffect.toLowerCase().includes(search)) ||
+            (skill.typeId && skill.typeId.toString(16).toLowerCase().includes(search)) ||
+            wsTag.toLowerCase().includes(search) ||
+            `ws${wsNum}`.includes(search);
+          if (!hit) continue;
+        }
+
+        ImGui.pushID(`skill${idx}`);
+        try {
+          const isSelected = selectedActiveSkill === idx;
+          const rowLabel = `[${wsTag}] ${rawDrawText(displayName)}`;
+          if (ImGui.selectable(`${rowLabel}##sel`, isSelected)) selectedActiveSkill = idx;
+          if (ImGui.isItemHovered() && ImGui.beginTooltip()) {
+            try {
+              if (skill.skillName) ImGui.text(`Name: ${escImGui(skill.skillName)}`);
+              if (skill.resolvedName) ImGui.text(`Action: ${escImGui(skill.resolvedName)}`);
+              if (skill.grantedEffect) ImGui.text(`GrantedEffect: ${escImGui(skill.grantedEffect)}`);
+              ImGui.text(`Slot: ${skill.skillSlot} | WeaponSet: ${wsTag}`);
+              if (isExpertMode()) ImGui.text(`TypeID: 0x${(skill.typeId || 0).toString(16).toUpperCase()}`);
+            } finally {
+              ImGui.endTooltip();
+            }
+          }
+        } finally {
+          ImGui.popID();
+        }
+      }
+    });
   }
-  ImGui.textColored([0.6, 0.6, 0.6, 1.0], TARGET_MODES[selectedTargetMode].desc);
-  
-  // Direction settings (if direction mode = 5, or cursor position mode = 6)
-  const isDirectionMode = selectedTargetMode === 5 || selectedTargetMode === 6;
-  if (isDirectionMode) {
-    ImGui.separator();
-    ImGui.text("Direction Settings:");
-    
-    // Preset buttons (only for fixed direction mode, not cursor position)
+
+  gradientDivider(ImGui, { tone: 'gold', thickness: 1, spacingY: 4 });
+  ImGui.textColored(PALETTE.gold, 'Targeting Mode:');
+  uiHelpMarker(ImGui, TARGET_MODES[selectedTargetMode].desc, { sameLine: true });
+  const tmChips = TARGET_MODES.map((m, i) => ({ id: String(i), label: m.label, tooltip: m.desc }));
+  const tmRes = uiChipGroup(ImGui, 'rb_tm_chips', tmChips, String(selectedTargetMode), {
+    multi: false,
+    tone: 'gold',
+    height: 22,
+  });
+  if (tmRes.changed) selectedTargetMode = Number(tmRes.selected) || 0;
+
+  if (selectedTargetMode === 5 || selectedTargetMode === 6) {
     if (selectedTargetMode === 5) {
-      for (let d = 0; d < DIRECTION_PRESETS.length; d++) {
-        if (ImGui.button(DIRECTION_PRESETS[d].label, {x: 50, y: 0})) {
-          directionAngle.value = DIRECTION_PRESETS[d].angle;
-        }
-        if (d < DIRECTION_PRESETS.length - 1 && (d + 1) % 4 !== 0) ImGui.sameLine();
-      }
-      ImGui.sliderInt("Angle (degrees)", directionAngle, 0, 359);
-    }
-    
-    ImGui.sliderInt("Distance", directionDistance, 0, 500);
-    
-    ImGui.separator();
-    ImGui.checkbox("Channeled Skill (Blink/Dodge/Roll)", addChanneled);
-    if (addChanneled.value) {
-      ImGui.textColored([0.7, 0.7, 0.7, 1.0], "Sends: Start -> Skill -> Continuation -> Stop -> End");
-    }
-  }
-  
-  ImGui.separator();
-  
-  // Add button
-  if (selectedActiveSkill >= 0 && selectedActiveSkill < activeSkills.length) {
-    const skill = activeSkills[selectedActiveSkill];
-    const hasName = (skill.skillName && skill.skillName.length > 0) || (skill.resolvedName && skill.resolvedName.length > 0);
-    const displayName = skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
-    
-    if (hasName) {
-      ImGui.textColored([0.5, 1.0, 0.5, 1.0], `Selected: ${displayName}`);
-    } else {
-      ImGui.textColored([1.0, 0.8, 0.3, 1.0], `Selected: ${displayName} (not shareable)`);
-    }
-    
-    if (ImGui.button("Add to Rotation", {x: 150, y: 30})) {
-      const newSkill = {
-        enabled: true,
-        name: displayName,
-        skillName: skill.skillName || null,           // Store skill name if available
-        resolvedName: skill.resolvedName || null,     // Store resolved name if available
-        packetBytes: [...skill.packetBytes],          // Always store packet bytes as fallback
-        typeId: skill.typeId,                         // Store typeId for display
-        weaponSet: skill.weaponSet || 1,              // Store weapon set (1 or 2)
-        targetMode: TARGET_MODES[selectedTargetMode].id,
-        conditions: []
-      };
-      
-      // Save direction settings for direction (5) and cursor position (6) modes
-      if (selectedTargetMode === 5 || selectedTargetMode === 6) {
-        newSkill.directionAngle = directionAngle.value;
-        newSkill.directionDistance = directionDistance.value;
-        newSkill.channeled = addChanneled.value;      // Store channeled flag
-      }
-      
-      rotations.push(newSkill);
-      saveRotations();
-      console.log(`[Rotation] Added skill: ${displayName}${newSkill.channeled ? ' (channeled)' : ''}`);
-      selectedActiveSkill = -1;
-    }
-  } else {
-    ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Select a skill above to add it");
-  }
-  
-  // Manual add section
-  ImGui.separator();
-  if (ImGui.collapsingHeader("Manual Add (Advanced)")) {
-    ImGui.text("Skill Name:");
-    ImGui.inputText("##manualname", manualSkillName);
-    
-    ImGui.text("Packet Bytes (4 bytes hex):");
-    ImGui.inputText("##manualpacket", manualPacket);
-    ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Format: 85 06 00 40 (marker slot typeHi typeLo)");
-    
-    if (ImGui.button("Add Manual Skill")) {
-      const bytes = parsePacketString(manualPacket.value);
-      if (bytes.length === 4) {
-        rotations.push({
-          enabled: true,
-          name: manualSkillName.value,
-          skillName: null,  // No lookup - use stored bytes
-          packetBytes: bytes,
-          targetMode: TARGET_MODES[selectedTargetMode].id,
-          directionAngle: directionAngle.value,
-          directionDistance: directionDistance.value,
-          conditions: []
-        });
-        saveRotations();
-        console.log(`[Rotation] Added manual skill: ${manualSkillName.value}`);
-      } else {
-        console.error(`[Rotation] Invalid packet - expected 4 bytes, got ${bytes.length}`);
-      }
-    }
-  }
-}
-
-function drawTestSkillUI() {
-  const activeSkills = getActiveSkills();
-  
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Test Skill");
-  ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Try casting a skill before adding to rotation");
-  ImGui.separator();
-  
-  if (activeSkills.length === 0) {
-    ImGui.textColored([0.8, 0.4, 0.4, 1.0], "No active skills found!");
-    return;
-  }
-  
-  // Skill selector
-  ImGui.text("Select Skill:");
-  ImGui.beginChild("TestSkillList", {x: 0, y: 150}, true);
-  
-  for (let i = 0; i < activeSkills.length; i++) {
-    const skill = activeSkills[i];
-    const hasName = (skill.skillName && skill.skillName.length > 0) || (skill.resolvedName && skill.resolvedName.length > 0);
-    const displayName = skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
-    
-    const isSelected = (testSkillIndex === i);
-    
-    if (hasName) {
-      if (ImGui.selectable(`${displayName}##test${i}`, isSelected)) {
-        testSkillIndex = i;
-      }
-    } else {
-      ImGui.pushStyleColor(ImGui.Col.Text, [1.0, 0.8, 0.3, 1.0]);
-      if (ImGui.selectable(`${displayName}##test${i}`, isSelected)) {
-        testSkillIndex = i;
-      }
-      ImGui.popStyleColor();
-    }
-  }
-  
-  ImGui.endChild();
-  
-  ImGui.separator();
-  
-  // Target mode
-  ImGui.text("Test Mode:");
-  if (ImGui.radioButton("Target##test", testTargetMode.value === 0)) testTargetMode.value = 0;
-  ImGui.sameLine();
-  if (ImGui.radioButton("Dead##test", testTargetMode.value === 1)) testTargetMode.value = 1;
-  ImGui.sameLine();
-  if (ImGui.radioButton("CursorTgt##test", testTargetMode.value === 2)) testTargetMode.value = 2;
-  ImGui.sameLine();
-  if (ImGui.radioButton("DeadCursor##test", testTargetMode.value === 3)) testTargetMode.value = 3;
-  
-  if (ImGui.radioButton("Self##test", testTargetMode.value === 4)) testTargetMode.value = 4;
-  ImGui.sameLine();
-  if (ImGui.radioButton("Direction##test", testTargetMode.value === 5)) testTargetMode.value = 5;
-  
-  // Show info about dead target mode
-  if (testTargetMode.value === 1) {
-    const deadTarget = findNearestDeadEntity(300);
-    if (deadTarget) {
-      const shortName = (deadTarget.name || 'Unknown').split('/').pop();
-      ImGui.textColored([0.8, 0.5, 0.5, 1.0], `Nearest corpse: ${shortName}`);
-    } else {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "No corpses nearby");
-    }
-  }
-  
-  // Show info about cursor target mode
-  if (testTargetMode.value === 2) {
-    const cursorTarget = findEntityNearestToCursor(500);
-    if (cursorTarget) {
-      const shortName = (cursorTarget.name || 'Unknown').split('/').pop();
-      const aliveStr = cursorTarget.isAlive === false ? " (dead)" : "";
-      ImGui.textColored([0.5, 1.0, 1.0, 1.0], `Near cursor: ${shortName}${aliveStr}`);
-    } else {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "No entities near cursor");
-    }
-  }
-  
-  // Show info about dead cursor target mode
-  if (testTargetMode.value === 3) {
-    const deadCursorTarget = findDeadEntityNearestToCursor(500);
-    if (deadCursorTarget) {
-      const shortName = (deadCursorTarget.name || 'Unknown').split('/').pop();
-      ImGui.textColored([0.8, 0.5, 0.8, 1.0], `Corpse near cursor: ${shortName}`);
-    } else {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "No corpses near cursor");
-    }
-  }
-  
-  if (testTargetMode.value === 5) {
-    // Cursor direction option
-    ImGui.checkbox("Use Cursor Direction", testUseCursor);
-    
-    if (!testUseCursor.value) {
-      // Manual direction presets
-      for (let d = 0; d < DIRECTION_PRESETS.length; d++) {
-        if (ImGui.button(DIRECTION_PRESETS[d].label + "##td", {x: 50, y: 0})) {
-          testDirection.value = DIRECTION_PRESETS[d].angle;
-        }
-        if (d < DIRECTION_PRESETS.length - 1 && (d + 1) % 4 !== 0) ImGui.sameLine();
-      }
-      ImGui.sliderInt("Angle##test", testDirection, 0, 359);
-    } else {
-      // Show cursor info
-      const mousePos = ImGui.getMousePos();
-      const player = poe2.getLocalPlayer();
-      if (player && player.worldX !== undefined) {
-        const playerScreen = poe2.worldToScreen(player.worldX, player.worldY, player.worldZ || 0);
-        if (playerScreen && playerScreen.visible) {
-          const dx = mousePos.x - playerScreen.x;
-          const dy = playerScreen.y - mousePos.y;  // Flip Y (screen Y is inverted)
-          const cursorAngle = Math.round(Math.atan2(dy, dx) * 180 / Math.PI);
-          ImGui.textColored([0.5, 1.0, 1.0, 1.0], `Cursor Angle: ${cursorAngle < 0 ? cursorAngle + 360 : cursorAngle}°`);
-        }
-      }
-    }
-    
-    ImGui.sliderInt("Distance##test", testDistance, 0, 500);
-    
-    ImGui.separator();
-    
-    // Channeled skill option (for Blink, Dodge Roll, etc.)
-    ImGui.checkbox("Channeled Skill (Blink/Dodge)", testChanneled);
-    if (testChanneled.value) {
-      ImGui.textColored([0.7, 0.7, 0.7, 1.0], "Will send: Start -> Skill -> Continuation -> Stop -> End");
-    }
-  }
-  
-  ImGui.separator();
-  
-  // Test button
-  if (testSkillIndex >= 0 && testSkillIndex < activeSkills.length) {
-    const skill = activeSkills[testSkillIndex];
-    const displayName = skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
-    ImGui.textColored([0.5, 1.0, 0.5, 1.0], `Ready to test: ${displayName}`);
-    
-    if (ImGui.button("CAST TEST SKILL", {x: 200, y: 40})) {
-      // Get appropriate target based on mode
-      let target = null;
-      
-      switch (testTargetMode.value) {
-        case 0:  // Target (alive)
-          const aliveEntities = poe2.getEntities({ monstersOnly: true, maxDistance: 300, lightweight: true });
-          if (aliveEntities.length > 0) {
-            target = aliveEntities[0];
+      withCard(ImGui, 'rot_aim_dial_card', { tone: 'gold', title: '360 deg Directional Aim Dial' }, () => {
+        if (drawDirectionAimDial(ImGui, 'add_aim', mvDirAng, 42)) directionAngleVal = mvDirAng.value;
+        ImGui.sameLine(0, 14);
+        ImGui.beginGroup();
+        try {
+          const dirChips = DIRECTION_PRESETS.map((p) => ({ id: String(p.angle), label: p.label }));
+          const dRes = uiChipGroup(ImGui, 'rb_dir_pre', dirChips, String(directionAngleVal), {
+            multi: false,
+            tone: 'gold',
+            height: 21,
+          });
+          if (dRes.changed) {
+            directionAngleVal = Number(dRes.selected) || 0;
+            mvDirAng.value = directionAngleVal;
           }
-          break;
-          
-        case 1:  // Dead Target
-          target = findNearestDeadEntity(300);
-          break;
-          
-        case 2:  // Cursor Target
-          target = findEntityNearestToCursor(500);
-          break;
-          
-        case 3:  // Dead Cursor Target
-          target = findDeadEntityNearestToCursor(500);
-          break;
-      }
-      
-      // Calculate direction for direction mode with cursor option
-      let angle = testDirection.value;
-      if (testTargetMode.value === 5 && testUseCursor.value) {
-        const mousePos = ImGui.getMousePos();
-        const player = poe2.getLocalPlayer();
-        if (player && player.worldX !== undefined) {
-          const playerScreen = poe2.worldToScreen(player.worldX, player.worldY, player.worldZ || 0);
-          if (playerScreen && playerScreen.visible) {
-            const dx = mousePos.x - playerScreen.x;
-            const dy = playerScreen.y - mousePos.y;
-            angle = Math.round(Math.atan2(dy, dx) * 180 / Math.PI);
-            if (angle < 0) angle += 360;
+          if (
+            uiSliderInt(ImGui, 'Angle##add_ang', mvDirAng, 0, 359, {
+              suffix: ' deg',
+              defaultVal: 0,
+              tone: 'gold',
+              compact: true,
+            })
+          ) {
+            directionAngleVal = mvDirAng.value;
           }
+        } finally {
+          ImGui.endGroup();
         }
-      }
-      
-      // Map UI mode to testCastSkill mode
-      // 0-3 = targeting modes (use mode 0 with the target we found)
-      // 4 = self (mode 1)
-      // 5 = direction (mode 2)
-      const castMode = testTargetMode.value <= 3 ? 0 : (testTargetMode.value === 4 ? 1 : 2);
-      testCastSkill(skill, castMode, angle, testDistance.value, target, testChanneled.value);
-    }
-    
-    if (testTargetMode.value === 0) {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "(Will target nearest alive monster within 300 units)");
-    } else if (testTargetMode.value === 1) {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "(Will target nearest corpse within 300 units)");
-    } else if (testTargetMode.value === 2) {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "(Will target entity nearest to cursor)");
-    } else if (testTargetMode.value === 3) {
-      ImGui.textColored([0.6, 0.6, 0.6, 1.0], "(Will target corpse nearest to cursor)");
-    }
-  } else {
-    ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Select a skill above to test");
-  }
-}
-
-// ============================================================================
-// ENTITY SKILLS EXPLORER
-// ============================================================================
-
-function drawEntitySkillsUI() {
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Entity Skills Explorer");
-  ImGui.textColored([0.7, 0.7, 0.7, 1.0], "View and test skills from nearby entities");
-  
-  ImGui.separator();
-  
-  // Range slider
-  ImGui.sliderInt("Search Range", entitySkillsRange, 0, 2000);
-  
-  // Test casting options
-  ImGui.separator();
-  ImGui.textColored([0.5, 1.0, 1.0, 1.0], "Test Cast Settings:");
-  
-  ImGui.text("Mode:");
-  if (ImGui.radioButton("Target##etm", entityTestMode.value === 0)) entityTestMode.value = 0;
-  ImGui.sameLine();
-  if (ImGui.radioButton("Self##etm", entityTestMode.value === 1)) entityTestMode.value = 1;
-  ImGui.sameLine();
-  if (ImGui.radioButton("Direction##etm", entityTestMode.value === 2)) entityTestMode.value = 2;
-  ImGui.sameLine();
-  if (ImGui.radioButton("Cursor##etm", entityTestMode.value === 3)) entityTestMode.value = 3;
-  
-  if (entityTestMode.value === 2) {
-    // Direction presets
-    for (let d = 0; d < DIRECTION_PRESETS.length; d++) {
-      if (ImGui.button(DIRECTION_PRESETS[d].label + "##etd", {x: 40, y: 0})) {
-        entityTestAngle.value = DIRECTION_PRESETS[d].angle;
-      }
-      if (d < DIRECTION_PRESETS.length - 1 && (d + 1) % 4 !== 0) ImGui.sameLine();
-    }
-    ImGui.sliderInt("Angle##etdir", entityTestAngle, 0, 359);
-  }
-  
-  if (entityTestMode.value >= 2) {
-    ImGui.sliderInt("Distance##etdist", entityTestDistance, 0, 500);
-    ImGui.checkbox("Channeled##etch", entityTestChanneled);
-  }
-  
-  ImGui.separator();
-  
-  // Get player for distance calculations
-  const player = poe2.getLocalPlayer();
-  if (!player || player.gridX === undefined) {
-    ImGui.textColored([1.0, 0.5, 0.5, 1.0], "Waiting for player...");
-    return;
-  }
-  
-  // Get all entities within range - use lightweight mode (Actor component still read)
-  const allEntities = poe2.getEntities({ maxDistance: entitySkillsRange.value, lightweight: true });
-  
-  // Filter to entities that have activeSkills
-  const entitiesWithSkills = [];
-  for (const entity of allEntities) {
-    if (entity.isLocalPlayer) continue;  // Skip self
-    if (entity.activeSkills && entity.activeSkills.length > 0) {
-      // Calculate distance
-      const dx = entity.gridX - player.gridX;
-      const dy = entity.gridY - player.gridY;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      
-      entitiesWithSkills.push({
-        entity: entity,
-        distance: dist,
-        skillCount: entity.activeSkills.length
       });
     }
-  }
-  
-  // Sort by distance
-  entitiesWithSkills.sort((a, b) => a.distance - b.distance);
-  
-  ImGui.text(`Found ${entitiesWithSkills.length} entities with active skills within ${entitySkillsRange.value} units`);
-  
-  ImGui.separator();
-  
-  if (entitiesWithSkills.length === 0) {
-    ImGui.textColored([0.7, 0.7, 0.7, 1.0], "No entities with Actor component found nearby.");
-    ImGui.textColored([0.6, 0.6, 0.6, 1.0], "Try increasing the range or moving closer to monsters/players.");
-    return;
-  }
-  
-  // Entity list with skills
-  ImGui.beginChild("EntitySkillsList", {x: 0, y: 0}, true);
-  
-  for (let i = 0; i < entitiesWithSkills.length; i++) {
-    const item = entitiesWithSkills[i];
-    const entity = item.entity;
-    const skills = entity.activeSkills;
-    
-    ImGui.pushID(`ent${i}`);
-    
-    // Entity header
-    const shortName = (entity.name || "Unknown").split('/').pop();
-    const typeColor = getEntityTypeColor(entity.entityType);
-    const distStr = item.distance.toFixed(0);
-    const isExpanded = expandedEntitySkills[entity.id] || false;
-    
-    // Expandable header
-    const headerLabel = `[${distStr}m] ${shortName} (${skills.length} skills)##eh${i}`;
-    
-    if (ImGui.collapsingHeader(headerLabel)) {
-      expandedEntitySkills[entity.id] = true;
-      
-      ImGui.indent();
-      
-      // Entity info
-      ImGui.textColored(typeColor, `Type: ${entity.entityType || 'Unknown'}`);
-      if (entity.entitySubtype && entity.entitySubtype !== 'None') {
-        ImGui.sameLine();
-        ImGui.textColored([0.7, 0.7, 0.7, 1.0], `(${entity.entitySubtype})`);
-      }
-      ImGui.text(`ID: 0x${entity.id.toString(16).toUpperCase()}`);
-      
-      if (entity.healthMax && entity.healthMax > 0) {
-        const hpPercent = ((entity.healthCurrent / entity.healthMax) * 100).toFixed(1);
-        ImGui.textColored([0.5, 1.0, 0.5, 1.0], `HP: ${entity.healthCurrent}/${entity.healthMax} (${hpPercent}%)`);
-      }
-      
-      ImGui.separator();
-      
-      // Skills list
-      ImGui.textColored([1.0, 0.8, 0.5, 1.0], "Active Skills:");
-      
-      for (let s = 0; s < skills.length; s++) {
-        const skill = skills[s];
-        const skillName = skill.skillName || skill.resolvedName || null;
-        const typeIdHex = `0x${(skill.typeId || 0).toString(16).toUpperCase().padStart(4, '0')}`;
-        const packetStr = skill.packetBytes ? skill.packetBytes.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ') : '??';
-        const wsStr = skill.weaponSet ? `W${skill.weaponSet}` : '';
-        
-        ImGui.pushID(`sk${s}`);
-        
-        // Skill display
-        if (skillName) {
-          ImGui.textColored([0.5, 1.0, 0.5, 1.0], `  ${s+1}. ${skillName}`);
-        } else {
-          ImGui.textColored([1.0, 0.8, 0.3, 1.0], `  ${s+1}. TypeID ${typeIdHex}`);
-        }
-        
-        ImGui.sameLine();
-        ImGui.textColored([0.6, 0.6, 0.6, 1.0], `[${typeIdHex}]`);
-        
-        if (wsStr) {
-          ImGui.sameLine();
-          ImGui.textColored([0.8, 0.8, 0.5, 1.0], `[${wsStr}]`);
-        }
-        
-        if (skill.skillLevel && skill.skillLevel > 0) {
-          ImGui.sameLine();
-          ImGui.textColored([0.5, 0.8, 1.0, 1.0], `Lv${skill.skillLevel}`);
-        }
-        
-        // Test cast button
-        ImGui.sameLine();
-        if (skill.packetBytes && skill.packetBytes.length >= 4) {
-          if (ImGui.smallButton("Test##tsk")) {
-            testEntitySkill(skill, entity);
-          }
-          
-          // Tooltip with full info on button hover or skill text hover
-          if (ImGui.isItemHovered()) {
-            ImGui.beginTooltip();
-            ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Click to test cast this skill");
-            ImGui.separator();
-            ImGui.text(`Skill Name: ${skillName || '(none)'}`);
-            ImGui.text(`Resolved Name: ${skill.resolvedName || '(none)'}`);
-            ImGui.text(`TypeID: ${typeIdHex}`);
-            ImGui.text(`PacketID: 0x${(skill.packetId || 0).toString(16).toUpperCase()}`);
-            ImGui.text(`Level: ${skill.skillLevel || '?'}`);
-            ImGui.text(`Slot: ${skill.skillSlot}`);
-            ImGui.text(`Weapon Set: ${skill.weaponSet || 1}`);
-            ImGui.text(`Packet: ${packetStr}`);
-            if (skill.skillType) {
-              ImGui.text(`Skill Type: ${skill.skillType}`);
-            }
-            ImGui.endTooltip();
-          }
-        } else {
-          ImGui.textColored([0.5, 0.5, 0.5, 1.0], "(no packet)");
-        }
-        
-        ImGui.popID();
-      }
-      
-      ImGui.unindent();
-    } else {
-      expandedEntitySkills[entity.id] = false;
+    if (
+      uiSliderInt(ImGui, 'Cast Distance##add_dist', mvDirDist, 10, 500, {
+        suffix: 'u',
+        defaultVal: 200,
+        tone: 'cyan',
+        compact: true,
+      })
+    ) {
+      directionDistanceVal = mvDirDist.value;
     }
-    
-    ImGui.popID();
   }
-  
-  ImGui.endChild();
-}
 
-/**
- * Get color for entity type display
- */
-function getEntityTypeColor(type) {
-  switch (type) {
-    case 'Monster': return [1.0, 0.4, 0.4, 1.0];
-    case 'Player': return [0.4, 0.8, 1.0, 1.0];
-    case 'NPC': return [0.4, 1.0, 0.4, 1.0];
-    default: return [0.7, 0.7, 0.7, 1.0];
-  }
-}
-
-/**
- * Test cast a skill from another entity
- * Uses the skill's packet bytes with current test mode settings
- */
-function testEntitySkill(skill, sourceEntity) {
-  const packetBytes = skill.packetBytes;
-  if (!packetBytes || packetBytes.length < 4) {
-    console.error("[EntitySkills] Skill has no packet bytes");
-    return false;
-  }
-  
-  const skillName = skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
-  const mode = entityTestMode.value;
-  let success = false;
-  
-  switch (mode) {
-    case 1:  // Self
-      const selfPacket = buildSelfPacket(packetBytes);
-      success = poe2.sendPacket(selfPacket);
-      console.log(`[EntitySkills] Test cast ${skillName} (Self) - success=${success}`);
-      break;
-      
-    case 2:  // Direction
-      const dirDeltas = angleToDeltas(entityTestAngle.value, entityTestDistance.value);
-      if (entityTestChanneled.value) {
-        success = executeChanneledSkill(packetBytes, dirDeltas.dx, dirDeltas.dy, 2);
-      } else {
-        const dirPacket = buildDirectionalPacket(packetBytes, dirDeltas.dx, dirDeltas.dy);
-        success = poe2.sendPacket(dirPacket);
-      }
-      console.log(`[EntitySkills] Test cast ${skillName} (Direction ${entityTestAngle.value}°) - success=${success}`);
-      break;
-      
-    case 3:  // Cursor
-      const mousePos = ImGui.getMousePos();
-      const player = poe2.getLocalPlayer();
-      if (player && player.worldX !== undefined) {
-        const playerScreen = poe2.worldToScreen(player.worldX, player.worldY, player.worldZ || 0);
-        if (playerScreen && playerScreen.visible) {
-          const screenDx = mousePos.x - playerScreen.x;
-          const screenDy = playerScreen.y - mousePos.y;
-          let cursorAngle = Math.atan2(screenDy, screenDx) * 180 / Math.PI;
-          if (cursorAngle < 0) cursorAngle += 360;
-          
-          const cursorDeltas = angleToDeltas(cursorAngle, entityTestDistance.value);
-          if (entityTestChanneled.value) {
-            success = executeChanneledSkill(packetBytes, cursorDeltas.dx, cursorDeltas.dy, 2);
-          } else {
-            const cursorPacket = buildDirectionalPacket(packetBytes, cursorDeltas.dx, cursorDeltas.dy);
-            success = poe2.sendPacket(cursorPacket);
-          }
-          console.log(`[EntitySkills] Test cast ${skillName} (Cursor angle ${cursorAngle.toFixed(0)}°) - success=${success}`);
-        }
-      }
-      break;
-      
-    case 0:  // Target
-    default:
-      // Find a target (use the source entity if alive, otherwise nearest monster)
-      let target = null;
-      if (sourceEntity && sourceEntity.id && sourceEntity.isAlive) {
-        target = sourceEntity;
-      } else {
-        const monsters = poe2.getEntities({ monstersOnly: true, maxDistance: 300, lightweight: true });
-        if (monsters.length > 0) {
-          target = monsters[0];
-        }
-      }
-      
-      if (target && target.id) {
-        const targetPacket = buildTargetPacket(packetBytes, target.id, target.gridX, target.gridY);
-        success = poe2.sendPacket(targetPacket);
-        const targetName = (target.name || "Unknown").split('/').pop();
-        console.log(`[EntitySkills] Test cast ${skillName} on ${targetName} - success=${success}`);
-      } else {
-        console.warn("[EntitySkills] No valid target for skill test");
-      }
-      break;
-  }
-  
-  return success;
-}
-
-// Import v1 rotations and convert to v2 format
-function importV1Rotations() {
-  const V1_FILE = "rotations.json";
-  try {
-    const data = fs.readFile(V1_FILE);
-    if (!data) {
-      console.log("[Rotation] No v1 rotations file found");
-      return { found: false, rotations: {} };
+  const canChannelMode =
+    selectedTargetMode === 0 || selectedTargetMode === 2 || selectedTargetMode === 5 || selectedTargetMode === 6;
+  if (canChannelMode) {
+    if (
+      uiToggle(ImGui, 'Channeled / Hold Release##add_chan', mvAddChan, {
+        tone: 'info',
+        desc: 'Starts 0x01B7 channel and releases asynchronously via 0x01BE stop action',
+      })
+    ) {
+      addChanneledVal = mvAddChan.value;
     }
-    
-    const v1Data = JSON.parse(data);
-    const v2Data = {};
-    let totalImported = 0;
-    
-    for (const [rotName, skills] of Object.entries(v1Data)) {
-      v2Data[rotName] = [];
-      
-      for (const v1Skill of skills) {
-        // V1 format: 11-byte packetBytes array
-        // [0-2]: 01 84 01 (header)
-        // [3]: marker (0x85, etc.)
-        // [4]: slot
-        // [5]: b1 (usually 0x00)
-        // [6]: b0 (0x40 or 0x41 for weapon set)
-        // [7-10]: 04 XX FF XX (flags)
-        
-        const v1Bytes = v1Skill.packetBytes || [];
-        
-        // Extract the 4-byte skill identifier from v1 format
-        let packetBytes = [0, 0, 0, 0];
-        if (v1Bytes.length >= 7) {
-          packetBytes[0] = v1Bytes[3];  // marker
-          packetBytes[1] = v1Bytes[4];  // slot
-          packetBytes[2] = v1Bytes[5];  // b1
-          packetBytes[3] = v1Bytes[6];  // b0 (weapon set)
+  }
+
+  const addBufRes = uiTextInput(ImGui, 'rb_add_chbuf', mvAddChBuf, 'Release-on-Buff ID (optional)...', {
+    label: 'Channel Until Buff',
+    clearable: true,
+  });
+  if (addBufRes.changed) addChannelUntilBuffText = addBufRes.value;
+  if (addChannelUntilBuffText.trim().length > 0 || addChanneledVal) {
+    drawBuffAutocomplete(ImGui, 'add_ch', addChannelUntilBuffText, (pickedId) => {
+      addChannelUntilBuffText = pickedId;
+      mvAddChBuf.value = pickedId;
+    });
+    if (
+      uiSliderInt(ImGui, 'Channel Timeout##addChTmo', mvAddChTmo, 200, _CHANNEL_TIMEOUT_CAP_MS, {
+        suffix: 'ms',
+        defaultVal: _CHANNEL_TIMEOUT_DEFAULT_MS,
+        tone: 'amber',
+        compact: true,
+      })
+    ) {
+      addChannelTimeoutVal = mvAddChTmo.value;
+    }
+  }
+
+  if (selectedActiveSkill >= 0 && selectedActiveSkill < activeSkills.length) {
+    const skill = activeSkills[selectedActiveSkill];
+    const displayName =
+      skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
+    if (
+      uiButton(ImGui, 'Add to Rotation##rb_add_btn', { variant: 'primary', tone: 'emerald', width: 168, height: 28 })
+    ) {
+      const wsIdx = skill.weaponSet ? (skill.weaponSet - 1) & 1 : (skill.packetBytes && skill.packetBytes[3] & 1) || 0;
+      const isDirMode = selectedTargetMode === 5 || selectedTargetMode === 6;
+      const addBytes = buildAddSkillPacketBytes(skill, wsIdx);
+      const newSkill = !addBytes
+        ? null
+        : {
+            schemaVersion: 2,
+            enabled: true,
+            name: displayName,
+            skillName: skill.skillName || null,
+            resolvedName: skill.resolvedName || null,
+            grantedEffect: skill.grantedEffect || null,
+            skillId: skill.typeId || null,
+            packetBytes: addBytes,
+            typeId: skill.typeId,
+            weaponSet: skill.weaponSet || wsIdx + 1,
+            targetMode: TARGET_MODES[selectedTargetMode].id,
+            conditions: [],
+          };
+      if (!newSkill) {
+        console.log('[RotationBuilder] Cannot add ' + displayName + ': no hotbar packet bytes (bind the skill first)');
+      } else if (isDirMode) {
+        newSkill.directionAngle = directionAngleVal;
+        newSkill.directionDistance = directionDistanceVal;
+      }
+      if (newSkill) {
+        if (canChannelMode && addChanneledVal) {
+          newSkill.channeled = true;
         }
-        
-        // Determine weapon set from last byte
-        const weaponSet = (packetBytes[3] === 0x41) ? 2 : 1;
-        
-        // Create v2 skill entry
-        const v2Skill = {
-          enabled: v1Skill.enabled !== false,
-          name: v1Skill.name || 'Imported Skill',
-          skillName: null,  // V1 didn't have skill name lookup
-          packetBytes: packetBytes,
-          typeId: 0,  // Unknown from v1 format
-          weaponSet: weaponSet,
-          targetMode: 'target',  // V1 was always target mode
-          conditions: v1Skill.conditions || []
+        const chBuf = addChannelUntilBuffText.trim();
+        if (chBuf || (canChannelMode && addChanneledVal)) {
+          newSkill.channelUntilBuff = chBuf || true;
+          newSkill.channelTimeoutMs = addChannelTimeoutVal;
+        }
+        rotations.push(newSkill);
+        _autoFlowConfig.enabled = false;
+        _autoFlowCacheSig = '';
+        saveRotations();
+        selectedActiveSkill = -1;
+      }
+    }
+  }
+
+  gradientDivider(ImGui, { tone: 'muted', thickness: 1, spacingY: 4 });
+  withAccordion(ImGui, 'rb_manual_add', 'Manual Add (Raw Hex Override)', { tone: 'muted', defaultOpen: false }, () => {
+    const nmRes = uiTextInput(ImGui, 'rb_man_name_in', mvManName, 'Custom Skill Name', { label: 'Skill Name' });
+    if (nmRes.changed) manualSkillNameText = nmRes.value;
+    const pkRes = uiTextInput(ImGui, 'rb_man_pkt_in', mvManPkt, '86 06 00 40', { label: 'Packet Bytes (hex)' });
+    if (pkRes.changed) manualPacketText = pkRes.value;
+    if (uiButton(ImGui, 'Add Manual Skill##rb_add_man', { variant: 'secondary', tone: 'gold' })) {
+      const bytes = parsePacketString(manualPacketText);
+      if (bytes.length === 4) {
+        const chBuf = addChannelUntilBuffText.trim();
+        const entry = {
+          schemaVersion: 2,
+          enabled: true,
+          useRawBytes: true,
+          name: manualSkillNameText,
+          skillName: null,
+          weaponSet: (bytes[3] & 1) + 1,
+          packetBytes: normalizeSkillBytes(bytes, bytes[3] & 1),
+          targetMode: TARGET_MODES[selectedTargetMode].id,
+          directionAngle: directionAngleVal,
+          directionDistance: directionDistanceVal,
+          channeled: canChannelMode && addChanneledVal,
+          conditions: [],
         };
-        
-        v2Data[rotName].push(v2Skill);
-        totalImported++;
+        if (chBuf || (canChannelMode && addChanneledVal)) {
+          entry.channelUntilBuff = chBuf || true;
+          entry.channelTimeoutMs = addChannelTimeoutVal;
+        }
+        rotations.push(migrateSkillEntry(entry));
+        _autoFlowConfig.enabled = false;
+        _autoFlowCacheSig = '';
+        saveRotations();
       }
     }
-    
-    console.log(`[Rotation] Found ${totalImported} skills in v1 format`);
-    return { found: true, rotations: v2Data, count: totalImported };
-    
-  } catch (e) {
-    console.error("[Rotation] Failed to read v1 rotations:", e);
-    return { found: false, rotations: {} };
-  }
+  });
 }
 
-// State for import UI
-let v1ImportResult = null;
-let showImportPreview = false;
+function drawSandboxAndInspectUI() {
+  const activeSkills = getActiveSkills();
+  const mvTestDir = getCachedMV(ImGui, 'rb_test_dir', testDirectionVal);
+  const mvTestDist = getCachedMV(ImGui, 'rb_test_dist', testDistanceVal);
+  const mvTestChan = getCachedMV(ImGui, 'rb_test_chan', testChanneledVal);
+  const mvTestCur = getCachedMV(ImGui, 'rb_test_cur', testUseCursorVal);
+  const mvEntRng = getCachedMV(ImGui, 'rb_ent_rng', entitySkillsRangeVal);
+
+  withCard(ImGui, 'rb_sandbox_card', { title: 'Test Skill Sandbox', tone: 'gold' }, () => {
+    if (activeSkills.length === 0) {
+      ImGui.textColored(PALETTE.crimson, 'No active skills found!');
+      return;
+    }
+    const listW = getEffectiveAvailWidth(ImGui, 420);
+    withChild(ImGui, 'TestSkillList', listW, 120, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+      for (let i = 0; i < activeSkills.length; i++) {
+        const skill = activeSkills[i];
+        if (isPlaceholderSkill(skill)) continue;
+        const displayName =
+          skill.skillName || skill.resolvedName || `TypeID 0x${(skill.typeId || 0).toString(16).toUpperCase()}`;
+        const wsTag = (resolveWeaponSetOf(skill) || 1) === 2 ? 'WS II' : 'WS I';
+        if (ImGui.selectable(`[${wsTag}] ${rawDrawText(displayName)}##test${i}`, testSkillIndex === i)) {
+          testSkillIndex = i;
+        }
+      }
+    });
+
+    const tModeRes = uiChipGroup(ImGui, 'rb_test_mode', TEST_MODE_CHIPS, String(testTargetModeVal), {
+      multi: false,
+      tone: 'gold',
+      height: 21,
+    });
+    if (tModeRes.changed) testTargetModeVal = Number(tModeRes.selected) || 0;
+
+    if (testTargetModeVal === 5) {
+      if (uiToggle(ImGui, 'Use Live Cursor Direction (Exact Jacobian)##test_cur', mvTestCur, { tone: 'gold' })) {
+        testUseCursorVal = mvTestCur.value;
+      }
+      if (!testUseCursorVal) {
+        if (drawDirectionAimDial(ImGui, 'test_aim', mvTestDir, 38)) testDirectionVal = mvTestDir.value;
+        ImGui.sameLine(0, 12);
+        ImGui.beginGroup();
+        try {
+          if (uiSliderInt(ImGui, 'Angle##test', mvTestDir, 0, 359, { suffix: ' deg', tone: 'gold', compact: true })) {
+            testDirectionVal = mvTestDir.value;
+          }
+          if (uiSliderInt(ImGui, 'Distance##test', mvTestDist, 10, 500, { suffix: 'u', tone: 'cyan', compact: true })) {
+            testDistanceVal = mvTestDist.value;
+          }
+        } finally {
+          ImGui.endGroup();
+        }
+      } else if (
+        uiSliderInt(ImGui, 'Distance##test', mvTestDist, 10, 500, { suffix: 'u', tone: 'cyan', compact: true })
+      ) {
+        testDistanceVal = mvTestDist.value;
+      }
+      if (uiToggle(ImGui, 'Channeled (auto-releases @800ms)##test_ch', mvTestChan, { tone: 'info' })) {
+        testChanneledVal = mvTestChan.value;
+      }
+    }
+
+    if (testSkillIndex >= 0 && testSkillIndex < activeSkills.length) {
+      const skill = activeSkills[testSkillIndex];
+      if (
+        uiButton(ImGui, 'CAST TEST SKILL##rb_cast_test', {
+          variant: 'primary',
+          tone: 'gold',
+          width: 170,
+          height: 28,
+        }) &&
+        isRotationWorldSafe()
+      ) {
+        let target = null;
+        if (testTargetModeVal === 0) {
+          const pl = POE2Cache.getLocalPlayer();
+          const alive =
+            POE2Cache.getEntities({ monstersOnly: true, aliveOnly: true, maxDistance: 300, lightweight: true }) || [];
+          let bestD = Infinity;
+          for (let a = 0; a < alive.length; a++) {
+            const m = alive[a];
+            if (!m || !pl || !isValidServerEntityId(m.id) || !isValidHostileMonsterTarget(m)) continue;
+            const d = Math.hypot((m.gridX || 0) - (pl.gridX || 0), (m.gridY || 0) - (pl.gridY || 0));
+            if (d < bestD) {
+              bestD = d;
+              target = m;
+            }
+          }
+        } else if (testTargetModeVal === 1) {
+          target = findNearestDeadEntity(300);
+        } else if (testTargetModeVal === 2) {
+          target = findAliveEntityNearestToCursor(500);
+        } else if (testTargetModeVal === 3) {
+          target = findDeadEntityNearestToCursor(500);
+        }
+        let exactDeltas = null;
+        if (testTargetModeVal === 5 && testUseCursorVal && typeof ImGui.getMousePos === 'function') {
+          exactDeltas = projectCursorToGridDeltas(
+            POE2Cache.getRawPOE2(),
+            POE2Cache.getLocalPlayer(),
+            ImGui.getMousePos(),
+            testDistanceVal
+          );
+        }
+        const castMode = testTargetModeVal <= 3 ? 0 : testTargetModeVal === 4 ? 1 : 2;
+        const testChan = testTargetModeVal === 5 && testChanneledVal;
+        testCastSkill(skill, castMode, testDirectionVal, testDistanceVal, target, testChan, exactDeltas);
+      }
+      if (_activeChannel) {
+        ImGui.sameLine(0, 8);
+        if (uiButton(ImGui, 'Stop Channel##rb_stop_ch', { variant: 'danger', height: 28 })) {
+          resetChannel('sandbox-manual-stop');
+        }
+      }
+    }
+  });
+
+  withAccordion(ImGui, 'rb_ent_exp', 'Entity Skills Explorer', { tone: 'info', defaultOpen: false }, () => {
+    if (
+      uiSliderInt(ImGui, 'Search Range##ent_rng', mvEntRng, 50, 2000, {
+        suffix: 'u',
+        defaultVal: 500,
+        tone: 'cyan',
+        compact: true,
+      })
+    ) {
+      entitySkillsRangeVal = mvEntRng.value;
+      _entitySkillsCacheAt = 0;
+    }
+    const player = isRotationWorldSafe() ? POE2Cache.getLocalPlayer() : null;
+    if (!player || !Number.isFinite(player.gridX) || !Number.isFinite(player.gridY)) {
+      ImGui.textColored(PALETTE.amber, 'Waiting for player...');
+      return;
+    }
+    const now = Date.now();
+    if (now - _entitySkillsCacheAt > 250) {
+      _entitySkillsCacheAt = now;
+      const allEntities =
+        POE2Cache.getEntities({ maxDistance: entitySkillsRangeVal, lightweight: true, includeSkills: true }) || [];
+      const found = [];
+      for (let i = 0; i < allEntities.length; i++) {
+        const e = allEntities[i];
+        if (!e || e.isLocalPlayer || !e.activeSkills || e.activeSkills.length === 0) continue;
+        found.push({
+          entity: e,
+          distance: Math.hypot((e.gridX || 0) - player.gridX, (e.gridY || 0) - player.gridY),
+        });
+      }
+      found.sort((a, b) => a.distance - b.distance);
+      _entitySkillsCache = found;
+    }
+
+    ImGui.text(`Found ${_entitySkillsCache.length} entities with active skills`);
+    const listW = getEffectiveAvailWidth(ImGui, 420);
+    withChild(ImGui, 'EntitySkillsList', listW, 170, ImGui.ChildFlags?.Border ?? 1, 0, () => {
+      for (let i = 0; i < _entitySkillsCache.length; i++) {
+        const { entity, distance } = _entitySkillsCache[i];
+        const shortName = rawDrawText((entity.name || 'Unknown').split('/').pop());
+        withAccordion(
+          ImGui,
+          `rb_eh_${entity.id ?? i}`,
+          `[${distance.toFixed(0)}u] ${shortName}`,
+          { badge: `${entity.activeSkills.length}`, tone: 'cyan', height: 24 },
+          () => {
+            for (let s = 0; s < entity.activeSkills.length; s++) {
+              const sk = entity.activeSkills[s];
+              const nm = sk.skillName || sk.resolvedName || `0x${(sk.typeId || 0).toString(16)}`;
+              ImGui.text(`  ${s + 1}. ${escImGui(nm)}`);
+            }
+          }
+        );
+      }
+    });
+  });
+
+  if (isExpertMode()) {
+    withAccordion(
+      ImGui,
+      'rb_inspect',
+      'Skill Struct Inspector (Console Dump)',
+      { tone: 'muted', defaultOpen: false },
+      () => {
+        uiWrappedText(
+          ImGui,
+          'Dumps active skill TypeIDs, grantedEffect, weaponSet, and packet bytes.',
+          PALETTE.textMuted
+        );
+        if (
+          uiButton(ImGui, 'Dump Active Skills -> Console##rb_dump', { variant: 'secondary', tone: 'gold', width: 240 })
+        ) {
+          try {
+            dumpSkillStructs();
+          } catch (e) {
+            console.log(`[SkillFinder] error: ${e}`);
+          }
+        }
+      }
+    );
+  }
+}
 
 function drawManageUI() {
-  ImGui.textColored([1.0, 1.0, 0.5, 1.0], "Rotation Management");
-  ImGui.separator();
-  
-  ImGui.text(`Current Rotation: ${currentRotationName}`);
-  
-  // Save as
-  ImGui.text("Save Current Rotation As:");
-  ImGui.inputText("##rotname", rotationNameInput);
-  ImGui.sameLine();
-  if (ImGui.button("Save")) {
-    currentRotationName = rotationNameInput.value || "default";
-    saveRotations();
-    if (!availableRotations.includes(currentRotationName)) {
-      availableRotations.push(currentRotationName);
-    }
-  }
-  
-  ImGui.separator();
-  ImGui.text("Available Rotations:");
-  
-  if (availableRotations.length > 0) {
-    for (const rotName of availableRotations) {
-      const isCurrent = (rotName === currentRotationName);
-      if (isCurrent) {
-        ImGui.textColored([0.5, 1.0, 0.5, 1.0], `> ${rotName} (current)`);
+  const mvRotName = getCachedMV(ImGui, 'rb_rotname', rotationNameText);
+  withCard(ImGui, 'rot_manage_card', { tone: 'gold', title: 'Rotation Profile Management' }, () => {
+    settingsRow(
+      ImGui,
+      `Active: ${currentRotationName}`,
+      () => {
+        const rowAvailW = getEffectiveAvailWidth(ImGui, 220);
+        const profInW = Math.max(88, Math.min(160, rowAvailW - 76));
+        const nm = uiTextInput(ImGui, 'rb_rotname_in', mvRotName, 'Profile name...', { width: profInW });
+        if (nm.changed) rotationNameText = nm.value;
+        ImGui.sameLine(0, 6);
+        if (uiButton(ImGui, 'Save As##rb_save_prof', { variant: 'primary', tone: 'gold', compact: true })) {
+          currentRotationName = (rotationNameText || '').trim() || 'default';
+          rotationNameText = currentRotationName;
+          saveRotations();
+        }
+      },
+      { labelRatio: 0.36 }
+    );
+
+    gradientDivider(ImGui, { tone: 'muted', thickness: 1, spacingY: 4 });
+    ImGui.textColored(PALETTE.gold, 'Saved Profiles:');
+    for (let i = 0; i < availableRotations.length; i++) {
+      const rotName = availableRotations[i];
+      if (rotName === currentRotationName) {
+        statusBadge(ImGui, `> ${rotName} (active)`, 'ok');
       } else {
-        if (ImGui.button(`Load: ${rotName}`)) {
+        if (uiButton(ImGui, `Load: ${rawDrawText(rotName)}##rb_load_${i}`, { variant: 'secondary', compact: true })) {
           switchRotation(rotName);
-          rotationNameInput.value = rotName;
         }
-      }
-    }
-  } else {
-    ImGui.textColored([0.6, 0.6, 0.6, 1.0], "(No saved rotations)");
-  }
-  
-  ImGui.separator();
-  
-  // Import V1 Rotations section
-  ImGui.textColored([1.0, 0.8, 0.3, 1.0], "Import from Rotation Builder v1:");
-  ImGui.textWrapped("Import rotations from the old rotations.json file.");
-  
-  if (ImGui.button("Scan for V1 Rotations")) {
-    v1ImportResult = importV1Rotations();
-    showImportPreview = v1ImportResult.found;
-  }
-  
-  if (v1ImportResult) {
-    if (v1ImportResult.found) {
-      const rotNames = Object.keys(v1ImportResult.rotations);
-      ImGui.textColored([0.5, 1.0, 0.5, 1.0], `Found ${v1ImportResult.count} skills in ${rotNames.length} rotation(s)`);
-      
-      if (showImportPreview) {
-        ImGui.text("Rotations to import:");
-        for (const rotName of rotNames) {
-          const skillCount = v1ImportResult.rotations[rotName].length;
-          ImGui.bulletText(`${rotName}: ${skillCount} skills`);
-        }
-        
-        ImGui.separator();
-        
-        if (ImGui.button("Import All to V2", {x: 150, y: 0})) {
-          // Merge v1 rotations into v2 file
-          try {
-            let existingV2 = {};
-            try {
-              const existing = fs.readFile(ROTATIONS_FILE);
-              if (existing) existingV2 = JSON.parse(existing);
-            } catch (e) {}
-            
-            // Merge - v1 rotations get "_v1" suffix if name exists
-            for (const [rotName, skills] of Object.entries(v1ImportResult.rotations)) {
-              let newName = rotName;
-              if (existingV2[rotName]) {
-                newName = `${rotName}_v1`;
-              }
-              existingV2[newName] = skills;
-              if (!availableRotations.includes(newName)) {
-                availableRotations.push(newName);
-              }
-            }
-            
-            fs.writeFile(ROTATIONS_FILE, JSON.stringify(existingV2, null, 2));
-            console.log(`[Rotation] Imported ${v1ImportResult.count} skills from v1`);
-            
-            // Reload current rotation
-            loadRotations();
-            
-            showImportPreview = false;
-            v1ImportResult = { found: true, imported: true };
-            
-          } catch (e) {
-            console.error("[Rotation] Failed to import:", e);
+        if (rotName !== 'default') {
+          ImGui.sameLine(0, 6);
+          if (
+            uiConfirmButton(ImGui, `Delete##rb_delprof_${i}`, {
+              id: `rb_delprof_${rotName}`,
+              confirmLabel: 'Confirm Del?',
+              variant: 'danger',
+              compact: true,
+            })
+          ) {
+            deleteRotationProfile(rotName);
           }
         }
-        
-        ImGui.sameLine();
-        if (ImGui.button("Cancel", {x: 80, y: 0})) {
-          showImportPreview = false;
-        }
       }
-    } else {
-      ImGui.textColored([0.8, 0.5, 0.5, 1.0], "No v1 rotations.json found");
     }
-    
-    if (v1ImportResult.imported) {
-      ImGui.textColored([0.5, 1.0, 0.5, 1.0], "Import complete! Check Available Rotations above.");
-    }
-  }
-  
-  ImGui.separator();
-  ImGui.textColored([0.5, 1.0, 1.0, 1.0], "Sharing Rotations:");
-  ImGui.textWrapped("Rotations are stored by skill NAME, not slot. Share the rotations_v2.json file with others - it will work as long as they have the same skills equipped (any slot).");
-  
-  ImGui.separator();
-  if (ImGui.button("Clear Current Rotation")) {
-    rotations = [];
-    saveRotations();
-  }
-}
 
-// ============================================================================
-// EXPORTS
-// ============================================================================
+    gradientDivider(ImGui, { tone: 'muted', thickness: 1, spacingY: 6 });
+    if (
+      uiConfirmButton(ImGui, 'Clear Current Rotation##rb_clear_rot', {
+        id: 'rb_clear_current_rot',
+        confirmLabel: 'Confirm Clear All?',
+        variant: 'danger',
+        tooltip: 'Removes every step from the active rotation profile',
+      })
+    ) {
+      rotations = [];
+      editingIndex = -1;
+      editChannelTimeoutSkillIdx = -1;
+      saveRotations();
+    }
+  });
+}
 
 export function drawRotationTab() {
   drawRotationBuilder();
 }
 
-export function executeRotationOnTarget(targetEntity, distance) {
-  return executeRotation(targetEntity, distance);
+export function executeRotationOnTarget(targetEntity, distance, opts = null) {
+  return executeRotation(targetEntity, distance, opts);
 }
 
-// Export packet building functions for use by quick actions
-export { 
+export {
   buildTargetPacket,
   buildSelfPacket,
   buildDirectionalPacket,
   buildContinuationPacket,
   buildMovementPacket,
   buildMovementStop,
-  encodeZigzagVarint,
   sendChannelStart,
   sendChannelEnd,
   sendStopAction,
   executeChanneledSkill,
   angleToDeltas,
+  directGridDeltas,
   findSkillByName,
   getActiveSkills,
   findNearestDeadEntity,
   findEntityNearestToCursor,
   findAliveEntityNearestToCursor,
-  findDeadEntityNearestToCursor
+  findDeadEntityNearestToCursor,
+  evaluateCondition,
+  _isOnCd,
 };
 
-let initialized = false;
 export function initialize() {
-  if (!initialized) {
-    loadRotations();
-    initialized = true;
-  }
+  loadRotations();
 }
 
-console.log("[Rotation] Builder v2 loaded (skill name-based for shareability)");
+export default {
+  initialize,
+  executeRotationOnTarget,
+  getLastRotationCastMeta,
+  channelArbiterTick,
+  resetChannel,
+  lastNoFireReason,
+  drawRotationTab,
+  drawSmartAutoFlowStrip,
+  classifySkillForAutoFlow,
+  autoBuildSmartRotation,
+  getAutoFlowState,
+  setAutoFlowEnabled,
+  setAutoFlowProfile,
+  toggleAutoFlowSkillExcluded,
+  convertAutoFlowToCustomPipeline,
+  buildTargetPacket,
+  buildSelfPacket,
+  buildDirectionalPacket,
+  buildContinuationPacket,
+  buildMovementPacket,
+  buildMovementStop,
+  sendStopAction,
+  executeChanneledSkill,
+  angleToDeltas,
+  directGridDeltas,
+  projectCursorToGridDeltas,
+  migrateSkillEntry,
+  SKILL_RENAME_MIGRATION_MAP,
+};
