@@ -63,7 +63,8 @@ Everything runs every frame, and the bot's logic mostly runs inside `onDraw`.
   targeted scans (`nameContains`, far and boss queries) call `poe2.getEntities` directly on a throttle; leave them.
   `POE2Cache.getEntities` keeps one result per frame, so two different queries in the same frame each scan.
 - **Ask for as little as you need**: `getSharedEntities()` for nearby things, then a distance, a type, `lightweight`.
-  `getEntities` returns at most 128: the player, checkpoints, then the nearest. `getAllEntities` has no limit and is slow: throttle it.
+  `getEntities` returns at most 128 (more with `limit`, on engines that know it): the player, checkpoints, then the
+  nearest. `getAllEntities` has no limit and is slow: throttle it.
 - **Start the throttle when the scan starts, not when it succeeds.** If it only restarts on success, every failed scan
   runs again on the next frame, and that happens in the biggest packs.
 - **Cheap checks first.** Sort, then run line-of-fire down the list until one passes.

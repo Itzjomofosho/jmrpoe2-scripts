@@ -205,7 +205,7 @@ export const POE2Cache = {
       // NOTE: every option that changes the RESULT must be in this key, or two different
       // queries in the same frame collide and the second gets the first's cached array.
       // includeBuffs/includeSkills change which components are read, so they belong here too.
-      cacheKey = `entities_${options.maxDistance || 0}_${options.type || ''}_${options.subtype || ''}_${options.aliveOnly || false}_${options.monstersOnly || false}_${options.lightweight || false}_${options.includeBuffs || false}_${options.includeSkills || false}_${options.nameContains || ''}_${options.includeTileEntities || false}`;
+      cacheKey = `entities_${options.maxDistance || 0}_${options.type || ''}_${options.subtype || ''}_${options.aliveOnly || false}_${options.monstersOnly || false}_${options.lightweight || false}_${options.includeBuffs || false}_${options.includeSkills || false}_${options.nameContains || ''}_${options.includeTileEntities || false}_${options.limit || 0}`;
     } else {
       cacheKey = 'entities_all';
     }
