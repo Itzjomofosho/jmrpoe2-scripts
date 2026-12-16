@@ -507,6 +507,18 @@ function buildTargetPacket(packetBytes, targetId, gridX, gridY) {
   return new Uint8Array(bytes);
 }
 
+// The client reports the entity under the cursor (00 6D 01 03 [id BE]) right before it casts at that entity.
+// Send the same so the server sees the target it expects. Off = casts go out without it.
+const HOVER_BEFORE_TARGET_CAST_ON = true;
+
+function sendHover(targetId) {
+  if (!HOVER_BEFORE_TARGET_CAST_ON || !targetId) return;
+  poe2.sendPacket(new Uint8Array([
+    0x00, 0x6D, 0x01, 0x03,
+    (targetId >>> 24) & 0xFF, (targetId >>> 16) & 0xFF, (targetId >>> 8) & 0xFF, targetId & 0xFF,
+  ]));
+}
+
 /**
  * Build a skill packet for self-cast (no target)
  */
@@ -1252,6 +1264,7 @@ function executeRotation(targetEntity, distance) {
         const deadTarget = findNearestDeadEntity(skill.directionDistance || 300);
         if (deadTarget && deadTarget.id) {
           const deadPacket = buildTargetPacket(packetBytes, deadTarget.id, deadTarget.gridX, deadTarget.gridY);
+          sendHover(deadTarget.id);
           success = poe2.sendPacket(deadPacket);
           console.log(`[Rotation] Targeting corpse: ${(deadTarget.name || 'Unknown').split('/').pop()}`);
         } else {
@@ -1265,6 +1278,7 @@ function executeRotation(targetEntity, distance) {
         const cursorTarget = findEntityNearestToCursor(skill.directionDistance || 500);
         if (cursorTarget && cursorTarget.id) {
           const cursorTargetPacket = buildTargetPacket(packetBytes, cursorTarget.id, cursorTarget.gridX, cursorTarget.gridY);
+          sendHover(cursorTarget.id);
           success = poe2.sendPacket(cursorTargetPacket);
           console.log(`[Rotation] Targeting near cursor: ${(cursorTarget.name || 'Unknown').split('/').pop()}`);
         } else {
@@ -1278,6 +1292,7 @@ function executeRotation(targetEntity, distance) {
         const deadCursorTarget = findDeadEntityNearestToCursor(skill.directionDistance || 500);
         if (deadCursorTarget && deadCursorTarget.id) {
           const deadCursorPacket = buildTargetPacket(packetBytes, deadCursorTarget.id, deadCursorTarget.gridX, deadCursorTarget.gridY);
+          sendHover(deadCursorTarget.id);
           success = poe2.sendPacket(deadCursorPacket);
           console.log(`[Rotation] Targeting corpse near cursor: ${(deadCursorTarget.name || 'Unknown').split('/').pop()}`);
         } else {
@@ -1290,6 +1305,7 @@ function executeRotation(targetEntity, distance) {
       default:
         if (!targetEntity || !targetEntity.id) continue;
         const targetPacket = buildTargetPacket(packetBytes, targetEntity.id, targetEntity.gridX, targetEntity.gridY);
+        sendHover(targetEntity.id);
         success = poe2.sendPacket(targetPacket);
         break;
     }
@@ -1376,7 +1392,8 @@ function testCastSkill(skill, targetMode, angle, distance, targetEntity, channel
         console.error("[Rotation] No target for test skill");
         return false;
       }
-      const targetPacket = buildTargetPacket(packetBytes, targetEntity.id);
+      const targetPacket = buildTargetPacket(packetBytes, targetEntity.id, targetEntity.gridX, targetEntity.gridY);
+      sendHover(targetEntity.id);
       const targetSuccess = poe2.sendPacket(targetPacket);
       console.log(`[Rotation] Test target cast - success=${targetSuccess}`);
       return targetSuccess;
@@ -2422,6 +2439,7 @@ function testEntitySkill(skill, sourceEntity) {
       
       if (target && target.id) {
         const targetPacket = buildTargetPacket(packetBytes, target.id, target.gridX, target.gridY);
+        sendHover(target.id);
         success = poe2.sendPacket(targetPacket);
         const targetName = (target.name || "Unknown").split('/').pop();
         console.log(`[EntitySkills] Test cast ${skillName} on ${targetName} - success=${success}`);
@@ -2641,6 +2659,7 @@ export function executeRotationOnTarget(targetEntity, distance) {
 // Export packet building functions for use by quick actions
 export { 
   buildTargetPacket,
+  sendHover,
   buildSelfPacket,
   buildDirectionalPacket,
   buildContinuationPacket,
