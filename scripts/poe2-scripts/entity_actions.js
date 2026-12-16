@@ -15,6 +15,7 @@ import {
   executeRotationOnTarget, 
   initialize as initializeRotations,
   buildTargetPacket,
+  sendHover,
   buildSelfPacket,
   buildDirectionalPacket,
   executeChanneledSkill,
@@ -1223,6 +1224,7 @@ function processQuickActions() {
         const deadTarget = findNearestDeadEntity(qa.distance || 300);
         if (deadTarget && deadTarget.id) {
           const deadPacket = buildTargetPacket(packetBytes, deadTarget.id, deadTarget.gridX, deadTarget.gridY);
+          sendHover(deadTarget.id);
           success = poe2.sendPacket(deadPacket);
         }
         break;
@@ -1233,6 +1235,7 @@ function processQuickActions() {
         const cursorTarget = findEntityNearestToCursor(qa.distance || 500);
         if (cursorTarget && cursorTarget.id) {
           const cursorTargetPacket = buildTargetPacket(packetBytes, cursorTarget.id, cursorTarget.gridX, cursorTarget.gridY);
+          sendHover(cursorTarget.id);
           success = poe2.sendPacket(cursorTargetPacket);
         }
         break;
@@ -1243,6 +1246,7 @@ function processQuickActions() {
         const deadCursorTarget = findDeadEntityNearestToCursor(qa.distance || 500);
         if (deadCursorTarget && deadCursorTarget.id) {
           const deadCursorPacket = buildTargetPacket(packetBytes, deadCursorTarget.id, deadCursorTarget.gridX, deadCursorTarget.gridY);
+          sendHover(deadCursorTarget.id);
           success = poe2.sendPacket(deadCursorPacket);
         }
         break;
@@ -1269,6 +1273,7 @@ function processQuickActions() {
         
         if (target) {
           const targetPacket = buildTargetPacket(packetBytes, target.id, target.gridX, target.gridY);
+          sendHover(target.id);
           success = poe2.sendPacket(targetPacket);
         }
         break;

@@ -19,7 +19,7 @@ call. A new shared piece adds its row here in the same commit. Files are in `scr
 | Settings | `Settings.js` | `get(plugin, defaults)`, `set(plugin, key, value)`, `setMultiple(plugin, values)` | a settings file of your own |
 | Movement packets | `movement.js` | `sendMoveGridDir(dx, dy)`, `stopMovement()`, `sendBotMoveTo(dx, dy)` | build a move packet elsewhere |
 | Movement in the mapper | `movement_intents.js` | `MI.walk`, `MI.step`, `MI.hold`, ... with a `MOV` owner token | call a walker or `movement.js` from mapper code |
-| Skill packets | `rotation_builder.js` | `buildTargetPacket`, `buildSelfPacket`, `buildDirectionalPacket`, `executeChanneledSkill`, `sendStopAction` | write the bytes out again |
+| Skill packets | `rotation_builder.js` | `buildTargetPacket`, `sendHover` (send before a cast at an entity), `buildSelfPacket`, `buildDirectionalPacket`, `executeChanneledSkill`, `sendStopAction` | write the bytes out again |
 | Find a skill | `rotation_builder.js` | `findSkillByName(name)`, `getActiveSkills()` | store a skill's slot: it differs per character |
 | Bag and stash | `inventory.js` | `readInventory`, `canFit`, `freeSlots`, `getStashTabs`, `moveToStash`, `moveByHandle`, `INV` | read inventory memory |
 | Item filter | `pickit.js` | `matchesFilterRules`, `getItemData` | a second rule matcher |
