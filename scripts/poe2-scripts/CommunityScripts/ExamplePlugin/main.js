@@ -17,11 +17,15 @@
  *   onTick()    - Called every frame (read phase - read game memory here)
  *   onDraw()    - Called every frame (draw phase - render overlays here)
  *   onDrawUI()  - Called every frame when UI is visible (F12) - ImGui panels
+ *
+ * debug: true in the plugin object lists it under Debug plugins in the Plugin Browser.
  */
 
 let enabled = false;
 
 const plugin = {
+  debug: true,
+
   onEnable() {
     enabled = true;
     console.log('[ExamplePlugin] Enabled!');

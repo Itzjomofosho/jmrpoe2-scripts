@@ -1105,6 +1105,7 @@ function dumpSnapshot() {
 }
 
 export const bindingsTestPlugin = {
+  debug: true,
   onDraw: onDraw,
   onEnable() {
     _markers = null; _markersAt = 0; _tgt = null; _tgtAt = 0; _obj = null; _objAt = 0;

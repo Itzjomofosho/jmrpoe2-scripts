@@ -398,6 +398,7 @@ function onDraw() {
 }
 
 export const mapContentPlugin = {
+  debug: true,
   onDraw: onDraw,
   onEnable()  { acc = new Map(); areaGen = 0; lastScan = 0; objs = []; objDone = {}; rareSeen = 0; contentLineTargets = []; console.log("[MAPC] enabled"); },
   onDisable() { console.log("[MAPC] disabled"); }

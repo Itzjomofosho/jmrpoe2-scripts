@@ -49,6 +49,10 @@ To install by hand, copy the `scripts\` folder next to `jmrpoe2.dll`.
 | `entity_explorer` | | Developer tool: browse every entity and its data |
 | `bindings_test` | | Developer tool: map markers and objectives as the engine reads them |
 
+`atlas_explorer`, `map_content`, `entity_explorer` and `bindings_test` are developer tools. From engine v0.0.121 they are
+listed under **Debug plugins** at the bottom of the Plugin Browser, and stay off until you switch that on. A plugin
+joins that group with `debug: true` on its plugin object.
+
 The radar and the zoom are part of the engine, not of this repo.
 
 ## Where your data is
