@@ -61,7 +61,7 @@ Everything runs every frame, and the bot's logic mostly runs inside `onDraw`.
 - **Read through `POE2Cache`**, never straight from `poe2.getEntities()` in per-frame code. Only `main.js` calls
   `beginFrame()`. A new option that changes what `getEntities` returns must be part of its cache key. The mapper's
   targeted scans (`nameContains`, far and boss queries) call `poe2.getEntities` directly on a throttle; leave them.
-  `POE2Cache.getEntities` keeps one result per frame, so two different queries in the same frame each scan.
+  `POE2Cache.getEntities` keeps each query's result for the frame: a repeated query is free, a different one scans.
 - **Ask for as little as you need**: `getSharedEntities()` for nearby things, then a distance, a type, `lightweight`.
   `getEntities` returns at most 128 (more with `limit`, on engines that know it): the player, checkpoints, then the
   nearest. `getAllEntities` has no limit and is slow: throttle it.

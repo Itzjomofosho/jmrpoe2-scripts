@@ -1013,19 +1013,16 @@ function _isChannelling(player) {
   } catch (e) { return false; }
 }
 
-// True when the armed channel's cast target is dead or no longer nearby. Uses the shared per-frame entity
-// list (the same scan auto-attack runs -> free when already fetched this frame). Only consulted while a
-// channel is armed, so it adds nothing to the common no-channel path.
+// True when the armed channel's cast target is dead or no longer nearby. POE2Cache.getEntity looks in the shared
+// per-frame list (free when already fetched this frame), and past its 128 cap when the list was cut. Only consulted
+// while a channel is armed, so it adds nothing to the common no-channel path.
 function _channelTargetGone(targetId) {
   if (!targetId) return false;   // no target recorded -> let the timeout own the release
   try {
-    const ents = POE2Cache.getSharedEntities() || [];
-    for (const e of ents) {
-      if (!e || e.id !== targetId) continue;
-      const hp = (e.healthCurrent || 0) + (e.esCurrent || 0);
-      return e.isAlive === false || hp <= 0;   // present in the list: dead only if flagged / hp<=0
-    }
-    return true;   // id no longer in the nearby list -> gone
+    const e = POE2Cache.getEntity(targetId);
+    if (!e) return true;   // not nearby any more -> gone
+    const hp = (e.healthCurrent || 0) + (e.esCurrent || 0);
+    return e.isAlive === false || hp <= 0;   // dead only if flagged / hp<=0
   } catch (e) { return false; }
 }
 
