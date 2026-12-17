@@ -5170,7 +5170,7 @@ function abyssChestIconList() {
   if (!Array.isArray(icons) || !icons.length) return null;
   const out = [];
   for (const ic of icons) {
-    if (!ic || !MINIMAP_ABYSS_CHEST_ICON_TYPES.has(ic.iconType)) continue;
+    if (!ic || !MINIMAP_ABYSS_CHEST_ICON_IDS.has(ic.iconId)) continue;
     if (Number.isFinite(ic.gridX) && Number.isFinite(ic.gridY)) out.push(ic);
   }
   return out;
@@ -7041,8 +7041,8 @@ function getForwardCheckpointHint(player, now) {
   fwdCkptAt = now;
   fwdCkptCache = null;
   if (ABYSSAL_DEPTHS_ON && depthsInAt !== 0) return null;          // depths has its own checkpoint ladder
-  // ICON TYPE 626 ONLY (the un-visited checkpoint sprite; visiting flips it to 624 — proven in depths and on
-  // Riverside where BOTH visited checkpoints read 624). This is GAME-OWNED state: it survives script reloads
+  // CheckpointNotActive ONLY (the un-visited checkpoint; visiting flips it to Checkpoint — proven in depths and on
+  // Riverside where BOTH visited checkpoints read Checkpoint). This is GAME-OWNED state: it survives script reloads
   // and checkbox toggles, unlike the trail/ledger. Streamed checkpoint ENTITIES are deliberately NOT a source:
   // checkpoints are teleport nodes and read isTargetable=true forever, visited or not (live-proven) — an
   // entity candidate would re-arm the walk-to-it loop after every state wipe.
@@ -7050,7 +7050,7 @@ function getForwardCheckpointHint(player, now) {
   try {
     if (typeof poe2.getMinimapIcons === 'function') {
       for (const ic of (poe2.getMinimapIcons() || [])) {
-        if (!ic || ic.iconType !== 626) continue;
+        if (!ic || ic.iconId !== MINIMAP_CHECKPOINT_UNVISITED_ID) continue;
         const x = ic.gridX, y = ic.gridY;
         if (!Number.isFinite(x) || !Number.isFinite(y) || (Math.abs(x) < 40 && Math.abs(y) < 40)) continue;
         if (ic.path && !/Checkpoint/i.test(ic.path)) continue;     // typed entries must be checkpoints; de-streamed icons carry no path
@@ -8825,19 +8825,17 @@ function breachRegistryPick(player, now) {
 // abyss/breach cadence: ONE getMinimapIcons() call / 5s, dispatched to both feeds. No new scan class, no per-frame call.
 const MINIMAP_ICON_FEED_ON = true;              // master gate; false OR binding-absent = byte-parity (no call, no merge)
 const MINIMAP_ICON_FEED_MS = 5000;              // cadence (rides breach's 5s / abyss' 4s scans)
-// Abyss chest icon type (MinimapIcons.dat row -- DAT ROW NUMBERS, can renumber per patch; identify by descriptor
-// entity PATH, never by proximity). 0.5.4c live path/address match: 937 = abyss chest (AbyssChestArmour /
-// AbyssLargeChestGeneric); 891 = AbyssFinalNodeBase DONE sprite -- the old "891 = chest" claim (2026-07-13
-// Grimhaven differential) was WRONG and fed completed nodes to the sweep as chest sites. abyssNodeStatus (above)
-// already read 891 as 'done'; this feed now agrees.
-const MINIMAP_ABYSS_CHEST_ICON_TYPES = new Set([937]);
-// Breach icon types. 30 = SPENT breach (confirmed: matches getQuestMarkers icon30 + the done breach at (885,1000)). The
-// UN-RUN breach-hand type is UNCONFIRMED -- no live un-run breach existed on the probe map, so the set is EMPTY and the
-// breach half is inert until a live un-run breach is probed (getMinimapIcons -> the icon at the breach grid -> iconType)
-// and its value dropped in below. Empty set = the feed only marks ALREADY-known registry entries spent (safe, additive);
-// it never invents un-run breach positions.
-const MINIMAP_BREACH_SPENT_ICON_TYPE = 30;
-const MINIMAP_BREACH_UNRUN_ICON_TYPES = new Set([]);   // <-- fill after a live un-run-breach probe (see TASK-63 report)
+// Icons are matched by MinimapIcons Id (iconId): row numbers move when a patch adds rows. Never by proximity:
+// 'AbyssPitInactive' is a done abyss node, not a chest.
+const MINIMAP_ABYSS_CHEST_ICON_IDS = new Set(['AbyssChestActive']);
+// 'Breach' marks the breach hand in both states; spent vs un-run is told apart by the initiator quest marker below.
+// The un-run hand's own icon is unconfirmed, so that set is empty: the feed only marks already-known registry
+// entries spent and never invents un-run breach positions.
+const MINIMAP_BREACH_ICON_ID = 'Breach';
+const MINIMAP_BREACH_UNRUN_ICON_IDS = new Set([]);   // <-- fill after a live un-run-breach probe
+// Activating a checkpoint flips its icon from CheckpointNotActive to Checkpoint.
+const MINIMAP_CHECKPOINT_ID = 'Checkpoint';
+const MINIMAP_CHECKPOINT_UNVISITED_ID = 'CheckpointNotActive';
 let _minimapIconFeedAt = 0;
 let _minimapIconFeedLogAt = 0;
 let _mmVeriLogAt = 0;                            // icon-known-but-unqueued verisium visibility throttle
@@ -8884,11 +8882,11 @@ function minimapIconFeed(now) {
   let _mmQm30 = null;                                             // lazy per-feed initiator-marker positions (spent-hand differential)
   for (const ic of icons) {
     if (!ic) continue;
-    const t = ic.iconType, x = ic.gridX, y = ic.gridY;
+    const t = ic.iconId, x = ic.gridX, y = ic.gridY;
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     // ABYSS CHESTS: de-streamed unopened chests abyssChestScan (entity-based) can't see. Coarse dedup vs queued/looted
     // sites; abyssSweepAdd's looted-key + reopen-latch handle already-looted / late-arriving sites.
-    if (abyssKnown && MINIMAP_ABYSS_CHEST_ICON_TYPES.has(t)) {
+    if (abyssKnown && MINIMAP_ABYSS_CHEST_ICON_IDS.has(t)) {
       if (!abyssSiteNearby(x, y, ABYSS_SWEEP_CHEST_R) && abyssSweepAdd(x, y, now, 'minimap-icon (de-streamed chest)')) chestFed++;
       continue;
     }
@@ -8900,14 +8898,14 @@ function minimapIconFeed(now) {
       if (!_vCov) { _mmVeriLogAt = now; log(`[MinimapIcon] verisium icon at (${Math.round(x)},${Math.round(y)}) known but NOT queued (out of stream)`); }
       continue;
     }
-    // BREACH: icon 30 = the breach hand in BOTH states (PROVEN Grimhaven 2026-07-13: spent hand @(885,1000) has a
-    // BrequelInitiator quest-marker at its position; the never-run hand @(1483,1276) has NONE). Differential: an
-    // initiator marker within 60u = spent -> done entry; no marker = un-run -> registry candidate the pick walks.
+    // BREACH: the 'Breach' icon is the hand in BOTH states (a spent hand has a BrequelInitiator quest marker at its
+    // position, a never-run hand has none). Differential: an initiator marker within 60u = spent -> done entry; no
+    // marker = un-run -> registry candidate the pick walks.
     if (breachActive) {
-      if (t === MINIMAP_BREACH_SPENT_ICON_TYPE) {
+      if (t === MINIMAP_BREACH_ICON_ID) {
         if (!_mmQm30) {
           _mmQm30 = [];
-          try { for (const qm of (poe2.getQuestMarkers() || [])) { if (qm.iconType === 30) _mmQm30.push({ x: qm.gridX || 0, y: qm.gridY || 0 }); } } catch (_) {}
+          try { for (const qm of (poe2.getQuestMarkers() || [])) { if (qm.iconId === MINIMAP_BREACH_ICON_ID) _mmQm30.push({ x: qm.gridX || 0, y: qm.gridY || 0 }); } } catch (_) {}
         }
         let _spent = false;
         for (const q of _mmQm30) { if (Math.hypot(q.x - x, q.y - y) < 60) { _spent = true; break; } }
@@ -8922,7 +8920,7 @@ function minimapIconFeed(now) {
           _breachRegSeen.set(key, { x, y, done: false, hand: true });
           log(`[Breach] registry: minimap-icon breach hand cached at (${Math.round(x)},${Math.round(y)}) (no initiator marker -> un-run)`);
         } else prev.hand = true;
-      } else if (MINIMAP_BREACH_UNRUN_ICON_TYPES.has(t)) {
+      } else if (MINIMAP_BREACH_UNRUN_ICON_IDS.has(t)) {
         const key = `${Math.round(x / 12)}|${Math.round(y / 12)}`;
         if (!_breachRegSeen.has(key)) {
           _breachRegSeen.set(key, { x, y, done: false, hand: true });
@@ -16424,7 +16422,7 @@ const DEPTHS_SUBAREA_PATH = 'Abyss/AbyssSubAreaTransition';   // second entrance
 const DEPTHS_ENTRANCE_RX = /AbyssalDepths|Abyss.*Depths|AbyssSubAreaTransition/i;
 const DEPTHS_AREA_RX = /^Abyss_Depths/i;
 // Sub-area RETURN transition (depths AND void): renderName = the PARENT map name, isTargetable. The void's
-// is Metadata/MiscellaneousObjects/AreaTransition_Animate (CamelCase, minimap iconType 19); the depths' is
+// is Metadata/MiscellaneousObjects/AreaTransition_Animate (CamelCase, minimap icon 'Entrance'); the depths' is
 // .../area_transition/variants/... (lowercase+underscore). A single case-sensitive getEntities nameContains
 // can't catch both spellings -> prefilter on the shared 'ransition' token (both carry it), then accept
 // either form case-insensitively. (Also fixes a latent bug: the depths scan referenced an undefined
@@ -16434,28 +16432,27 @@ function isSubAreaExitName(nm) {
   const s = `${nm || ''}`.toLowerCase();
   return s.indexOf('areatransition') >= 0 || s.indexOf('area_transition') >= 0;
 }
-// Sub-area ENTRANCE minimap-icon types (Abyssal Depths / Lightless Void portal on the PARENT map). The icon
+// Sub-area ENTRANCE minimap icons (Abyssal Depths / Lightless Void portal on the PARENT map). The icon
 // store is map-wide + de-stream-proof, but its `path` field is read through the descriptor's entity pointer
-// -> EMPTY unless the transition entity is currently streamed (which only happens up close). So an
-// entrance-by-PATH match misses for most of the map (live Riverhold: found only via a streamed quest-marker
-// 5.5min in). iconType persists in the descriptor -> match by TYPE for early, sighting-free detection.
-// LIVE (Riverhold 2026-07-19): the entrance is `Abyss/AbyssSubAreaTransition` @ minimap iconType 19 -- but 19
-// is the GENERIC area-transition icon (the void's own EXIT is also 19), so a type-19 match is trusted ONLY
-// when it is UNIQUE in the store (a depths map has exactly one sub-area entrance; count>1 = ambiguous -> let
-// path/marker/entity resolve it). The safe self-learn below adds any entrance-EXCLUSIVE type it path-reads.
-const DEPTHS_ENTRANCE_ICON_TYPES = new Set([19]);
-function learnDepthsEntranceIconTypes(icons) {
-  // Only learn a type that is entrance-EXCLUSIVE in this snapshot (some entrance icon path-readable, and NO
-  // icon of that type carries a readable non-entrance path) -> a generic area-transition type shared with the
-  // map's own exits is never learned, so type-matching can't produce a false site.
+// -> EMPTY unless the transition entity is currently streamed (which only happens up close), so an
+// entrance-by-PATH match misses for most of the map. The icon persists in the descriptor -> match by icon for
+// early, sighting-free detection. The depths entrance (`Abyss/AbyssSubAreaTransition`) carries the GENERIC
+// 'Entrance' icon (the void's own EXIT does too), so an 'Entrance' match is trusted ONLY when it is UNIQUE in
+// the store (a depths map has exactly one sub-area entrance; count>1 = ambiguous -> let path/marker/entity
+// resolve it). The safe self-learn below adds any entrance-EXCLUSIVE icon it path-reads.
+const DEPTHS_ENTRANCE_ICON_IDS = new Set(['Entrance']);
+function learnDepthsEntranceIconIds(icons) {
+  // Only learn an icon that is entrance-EXCLUSIVE in this snapshot (some entrance icon path-readable, and NO
+  // icon with that Id carries a readable non-entrance path) -> a generic area-transition icon shared with the
+  // map's own exits is never learned, so icon-matching can't produce a false site.
   const ent = new Set(), other = new Set();
   for (const ic of icons) {
-    if (!ic || !ic.path) continue;
-    if (DEPTHS_ENTRANCE_RX.test(`${ic.path}`)) ent.add(ic.iconType); else other.add(ic.iconType);
+    if (!ic || !ic.path || !ic.iconId) continue;
+    if (DEPTHS_ENTRANCE_RX.test(`${ic.path}`)) ent.add(ic.iconId); else other.add(ic.iconId);
   }
-  for (const t of ent) if (!other.has(t) && !DEPTHS_ENTRANCE_ICON_TYPES.has(t)) {
-    DEPTHS_ENTRANCE_ICON_TYPES.add(t);
-    log(`[Depths] learned entrance iconType ${t} -> de-stream-proof site detection`);
+  for (const t of ent) if (!other.has(t) && !DEPTHS_ENTRANCE_ICON_IDS.has(t)) {
+    DEPTHS_ENTRANCE_ICON_IDS.add(t);
+    log(`[Depths] learned entrance icon ${t} -> de-stream-proof site detection`);
   }
 }
 const DEPTHS_INTERACT_D = 25;      // the abyss flow parks us at the trail end; no walk leg in this increment
@@ -17007,13 +17004,13 @@ function abyssalDepthsTick(player, areaInfo, now) {
         }
       } catch (_) {}
       try {
-        // Checkpoint icons match by TYPE (626 untouched / 624 activated) -- the store's `path` field reads
-        // EMPTY on already-touched icons (live-proven), so a path filter drops them.
+        // Checkpoint icons match by icon (CheckpointNotActive untouched / Checkpoint activated) -- the store's
+        // `path` field reads EMPTY on already-touched icons (live-proven), so a path filter drops them.
         for (const ic of (poe2.getMinimapIcons() || [])) {
-          if (ic.iconType !== 624 && ic.iconType !== 626) continue;
+          if (ic.iconId !== MINIMAP_CHECKPOINT_ID && ic.iconId !== MINIMAP_CHECKPOINT_UNVISITED_ID) continue;
           const key = `${ic.gridX}|${ic.gridY}`;
           if (!depthsCkSeen.has(key)) depthsCkSeen.set(key, { gx: ic.gridX, gy: ic.gridY });
-          if (ic.iconType === 624) depthsCkVisited.add(key);   // the game marks activation 626->624
+          if (ic.iconId === MINIMAP_CHECKPOINT_ID) depthsCkVisited.add(key);   // the game flips the icon on activation
         }
       } catch (_) {}
       if (depthsDoodads.length === 0 && depthsDoodadScanTries < 10) {
@@ -17300,19 +17297,19 @@ function depthsPopulateQueue(now, upsert) {
     }
     if (!Number.isFinite(depthsSiteX)) {
       try {   // minimap-icon store (map-wide, de-stream-proof): match by entrance PATH (when the entity is
-              // streamed) OR by learned/seeded entrance iconType (path empty on de-stream) -> queues at map start.
+              // streamed) OR by learned/seeded entrance icon (path empty on de-stream) -> queues at map start.
         const _icons = poe2.getMinimapIcons() || [];
-        learnDepthsEntranceIconTypes(_icons);
-        const _typeCount = new Map();   // for the UNIQUENESS guard on the generic type-19 match
-        for (const ic of _icons) _typeCount.set(ic.iconType, (_typeCount.get(ic.iconType) || 0) + 1);
+        learnDepthsEntranceIconIds(_icons);
+        const _idCount = new Map();   // for the UNIQUENESS guard on the generic 'Entrance' match
+        for (const ic of _icons) _idCount.set(ic.iconId, (_idCount.get(ic.iconId) || 0) + 1);
         for (const ic of _icons) {
           if (!Number.isFinite(ic.gridX) || (Math.abs(ic.gridX) < 40 && Math.abs(ic.gridY) < 40)) continue;
           const _byPath = DEPTHS_ENTRANCE_RX.test(`${ic.path || ''}`);
-          // TYPE-match (generic area-transition type): trust it only when that type is UNIQUE in the store.
-          const _byType = !_byPath && DEPTHS_ENTRANCE_ICON_TYPES.has(ic.iconType) && _typeCount.get(ic.iconType) === 1;
-          if (!_byPath && !_byType) continue;
+          // ICON match (generic area-transition icon): trust it only when that icon is UNIQUE in the store.
+          const _byIcon = !_byPath && DEPTHS_ENTRANCE_ICON_IDS.has(ic.iconId) && _idCount.get(ic.iconId) === 1;
+          if (!_byPath && !_byIcon) continue;
           depthsSiteX = Math.round(ic.gridX); depthsSiteY = Math.round(ic.gridY);
-          depthsSiteSrc = _byPath ? `icon-path-${ic.iconType}` : `icon-type-${ic.iconType}`;
+          depthsSiteSrc = _byPath ? `icon-path-${ic.iconId}` : `icon-id-${ic.iconId}`;
           break;
         }
       } catch (_) {}
@@ -17662,10 +17659,10 @@ function lightlessVoidTick(player, areaInfo, now) {
         if (voidSpire) voidSpirePos = { gx: voidSpire.gx, gy: voidSpire.gy };          // arena anchor for the boss-vs-corridor discriminator
         else if (voidSpireFar) voidSpirePos = { gx: voidSpireFar.gx, gy: voidSpireFar.gy };
       } catch (_) {}
-      try {   // checkpoint waypoints (map-wide icon store): 626 = unvisited target, 624 = already visited (game flips 626->624 on step-on)
+      try {   // checkpoint waypoints (map-wide icon store): CheckpointNotActive = unvisited target (the game flips it to Checkpoint on step-on)
         voidCkList.length = 0;
         for (const ic of (poe2.getMinimapIcons() || [])) {
-          if (ic.iconType !== 626) continue;
+          if (ic.iconId !== MINIMAP_CHECKPOINT_UNVISITED_ID) continue;
           if (!Number.isFinite(ic.gridX)) continue;
           const key = `${ic.gridX}|${ic.gridY}`;
           if (voidCkVisited.has(key)) continue;
