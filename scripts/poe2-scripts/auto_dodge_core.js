@@ -403,10 +403,10 @@ function classifyGroundPath(path) {
   return 0;
 }
 
-// Hard-CC probe scoped to ONE entity id: walks the shared per-frame entity list (lightweight+buffs,
-// already built every frame by auto-attack during combat -> no new native scan) and caches the verdict
-// 50ms. EXACT buff-name match: includes('frozen') would also match cannot_be_frozen-style auras and
-// permanently suppress the catchall on such a boss.
+// Hard-CC probe scoped to ONE entity id: POE2Cache.getEntity looks in the shared per-frame entity list
+// (lightweight+buffs, already built every frame by auto-attack during combat -> no new native scan), and past
+// its 128 cap when the list was cut. Caches the verdict 50ms. EXACT buff-name match: includes('frozen') would
+// also match cannot_be_frozen-style auras and permanently suppress the catchall on such a boss.
 function _ownerHardCCd(entityId) {
   if (!entityId) return false;
   const now = Date.now();
@@ -414,14 +414,10 @@ function _ownerHardCCd(entityId) {
   if (c && now - c.at < CC_BUFF_TTL_MS) return c.cc;
   let cc = false;
   try {
-    const shared = POE2Cache.getSharedEntities();
-    if (shared) for (const se of shared) {
-      if ((se.id || 0) !== entityId) continue;
-      if (se.buffs) for (const b of se.buffs) {
-        const bn = b && b.name;
-        if (bn === 'frozen' || bn === 'electrocuted') { cc = true; break; }
-      }
-      break;
+    const se = POE2Cache.getEntity(entityId);
+    if (se && se.buffs) for (const b of se.buffs) {
+      const bn = b && b.name;
+      if (bn === 'frozen' || bn === 'electrocuted') { cc = true; break; }
     }
   } catch (e) {}
   if (_ccVerdicts.size > 64) for (const [_k, _v] of _ccVerdicts) if (now - _v.at > 1000) _ccVerdicts.delete(_k);

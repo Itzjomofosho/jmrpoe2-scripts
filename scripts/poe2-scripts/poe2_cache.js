@@ -37,9 +37,12 @@ let areaChangeCount = 0;
 let cachedPlayer = null;
 let cachedPlayerFrame = -1;
 
-let cachedEntities = null;
-let cachedEntitiesFrame = -1;
-let cachedEntitiesKey = '';  // Cache key for distance-filtered queries
+let cachedEntities = null;   // the last getEntities result, for the diagnostics
+let entityMemo = new Map();  // cache key -> this frame's result: queries in one frame don't evict each other
+let entityMemoFrame = -1;
+let entityById = new Map();  // getEntity(id) -> this frame's answer
+let entityByIdFrame = -1;
+let cutLogged = new Set();   // query keys whose cap cut was logged in this area
 
 // Shared per-frame entity scan: ONE getEntities() call that the hot per-frame consumers
 // (ESP, auto-attack) all read and then filter in JS, instead of each doing its own C++ scan.
@@ -49,6 +52,15 @@ let cachedEntitiesKey = '';  // Cache key for distance-filtered queries
 let cachedShared = null;
 let cachedSharedFrame = -1;
 const SHARED_RADIUS = 500;
+const SHARED_OPTIONS = { lightweight: true, includeBuffs: true, maxDistance: SHARED_RADIUS };
+
+// Once per area per query: the engine's cap (128 unless `limit`) left matching entities out. Engines without the
+// `more` count never log.
+function noteCut(key, list) {
+  if (!list || !(list.more > 0) || cutLogged.has(key)) return;
+  cutLogged.add(key);
+  console.log(`[POE2Cache] ${key} was cut to ${list.length}: ${list.more} more matching entities left out`);
+}
 
 // Buff check caches (for common buff checks)
 let cachedHealthFlaskActive = null;
@@ -82,6 +94,11 @@ export const POE2Cache = {
   beginFrame() {
     // Simply increment frame counter - this invalidates all per-frame caches
     frameCounter++;
+    // Drop last frame's lists now, not at the first query: held past a minor GC they'd be promoted. (The diagnostics
+    // keep the last getEntities list.)
+    entityMemo.clear();
+    entityById.clear();
+    cachedShared = null;
     
     // Check for area change using terrain info (lightweight check)
     this._checkAreaChange();
@@ -113,14 +130,16 @@ export const POE2Cache = {
       // ALWAYS get fresh player address for area change detection
       // Don't use cached player - it's stale after death/loading screen
       let playerAddr = null;
+      let freshPlayer = null;
       try {
-        const freshPlayer = poe2.getLocalPlayer();
+        freshPlayer = poe2.getLocalPlayer();
         if (freshPlayer && freshPlayer.address) {
           playerAddr = freshPlayer.address;
         }
       } catch (e) {
         // Player read failed, use null
       }
+      playerReadCount++;
       
       const areaHash = terrainHash ? `${terrainHash}@${playerAddr || 0}` : null;
       
@@ -134,11 +153,14 @@ export const POE2Cache = {
           this.invalidateAll();
           
           // Force garbage collection hint by nulling references
-          cachedPlayer = null;
           cachedEntities = null;
         }
         lastAreaHash = areaHash;
       }
+      // This read is the frame's player (of the new area after a change): getLocalPlayer() returns it instead of
+      // reading again.
+      cachedPlayer = freshPlayer;
+      cachedPlayerFrame = frameCounter;
     } catch (e) {
       // Terrain read failed, likely not in game
       if (lastAreaHash !== null) {
@@ -210,13 +232,19 @@ export const POE2Cache = {
       cacheKey = 'entities_all';
     }
     
-    if (cachedEntitiesFrame !== frameCounter || cachedEntitiesKey !== cacheKey) {
-      cachedEntities = poe2.getEntities(options);
-      cachedEntitiesFrame = frameCounter;
-      cachedEntitiesKey = cacheKey;
-      entityReadCount++;
+    if (entityMemoFrame !== frameCounter) {
+      entityMemo.clear();
+      entityMemoFrame = frameCounter;
     }
-    return cachedEntities;
+    let result = entityMemo.get(cacheKey);
+    if (result === undefined) {
+      result = poe2.getEntities(options);
+      entityMemo.set(cacheKey, result);
+      entityReadCount++;
+      noteCut(cacheKey.replace(/^entities_(dist_)?[^_]*/, 'entities_r*'), result);  // by query shape, not radius
+    }
+    cachedEntities = result;
+    return result;
   },
 
   /**
@@ -232,11 +260,38 @@ export const POE2Cache = {
    */
   getSharedEntities() {
     if (cachedSharedFrame !== frameCounter) {
-      cachedShared = poe2.getEntities({ lightweight: true, includeBuffs: true, maxDistance: SHARED_RADIUS }) || [];
+      cachedShared = poe2.getEntities(SHARED_OPTIONS) || [];
       cachedSharedFrame = frameCounter;
       entityReadCount++;
+      noteCut('shared', cachedShared);
     }
     return cachedShared;
+  },
+
+  /**
+   * One entity of the shared list by id (lightweight + buffs, within SHARED_RADIUS), also when the cap left it out
+   * of getSharedEntities(): for following a target. Only when the shared list was cut and the id is not in it does
+   * this ask the engine for that one entity (poe2.getEntity). Older engines report no cut, so they get the shared
+   * list's answer. null when the entity is gone. Cached per frame.
+   */
+  getEntity(id) {
+    if (!id) return null;
+    if (entityByIdFrame !== frameCounter) {
+      entityById.clear();
+      entityByIdFrame = frameCounter;
+    }
+    if (entityById.has(id)) return entityById.get(id);
+    let found = null;
+    const shared = this.getSharedEntities();
+    for (const e of shared) {
+      if (e && e.id === id) { found = e; break; }
+    }
+    if (!found && shared.more > 0 && typeof poe2.getEntity === 'function') {
+      found = poe2.getEntity(id, SHARED_OPTIONS) || null;
+      entityReadCount++;
+    }
+    entityById.set(id, found);
+    return found;
   },
   
   /**
@@ -414,8 +469,11 @@ export const POE2Cache = {
    */
   invalidateAll() {
     cachedPlayerFrame = -1;
-    cachedEntitiesFrame = -1;
-    cachedEntitiesKey = '';  // Reset key to force fresh fetch
+    entityMemoFrame = -1;
+    entityMemo.clear();
+    entityByIdFrame = -1;
+    entityById.clear();
+    cutLogged.clear();
     cachedSharedFrame = -1;
     cachedHealthFlaskFrame = -1;
     cachedManaFlaskFrame = -1;

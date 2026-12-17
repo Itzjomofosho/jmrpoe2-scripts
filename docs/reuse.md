@@ -10,6 +10,7 @@ call. A new shared piece adds its row here in the same commit. Files are in `scr
 | The engine object | `poe2_cache.js` | `import { poe2 } from './poe2_cache.js'` | `new POE2()` in a new file |
 | You | `POE2Cache` | `getLocalPlayer()`, `getHealthPercent()`, `getManaPercent()`, `getESPercent()`, `hasBuff(part)` | read the player more than once a frame |
 | Nearby entities, every frame | `POE2Cache` | `getSharedEntities()`, then filter in JS | a scan of your own |
+| One nearby entity by id (a target you follow) | `POE2Cache` | `getEntity(id)`: on engines with `poe2.getEntity`, also finds it when the shared list's cap left it out | search `getSharedEntities()` for the id |
 | Other entity queries | `POE2Cache` | `getEntities({ maxDistance, type, ... })`, `getHostileMonsters(dist)` | `poe2.getEntities()` in per-frame code |
 | Flask running | `POE2Cache` | `isHealthFlaskActive()`, `isManaFlaskActive()` | search the buffs again |
 | Crossbow ammo | `POE2Cache` | `getCrossbowAmmo()`, `isCrossbowAmmoLoaded(part)` | look for it in the buffs: ammo is not a buff |
