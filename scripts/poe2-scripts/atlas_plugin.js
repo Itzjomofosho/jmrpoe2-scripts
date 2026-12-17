@@ -1197,6 +1197,7 @@ function drawArrowToTarget(dl, screenCenter, targetPos, screenWidth, screenHeigh
 }
 
 export const atlasPlugin = {
+  debug: true,
   onDraw: onDraw,
   onDrawUI: onDrawUI
 };

@@ -860,6 +860,7 @@ function onDraw() {
 
 // Export plugin
 export const entityExplorerPlugin = {
+  debug: true,
   onDraw: onDraw
 };
 
